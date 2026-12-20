@@ -22,6 +22,9 @@ const reportRoutes = require('./routes/reportRoutes');
 
 const app = express();
 
+// Trust first reverse proxy hop (Nginx, Railway, Render, Cloudflare Tunnel)
+app.set('trust proxy', 1);
+
 // Security HTTP headers (allowing CDN libs for Chart.js, FullCalendar, Lucide, SweetAlert2, Google Fonts, and Razorpay Checkout)
 app.use(
   helmet({

@@ -7,7 +7,11 @@ const { dbConfig } = require('../config/database');
 
 async function initDatabase() {
   const schemaPath = path.join(__dirname, 'schema.sql');
-  const schemaSql = fs.readFileSync(schemaPath, 'utf8');
+  const rawSql = fs.readFileSync(schemaPath, 'utf8');
+  const safeDbName = /^[a-zA-Z0-9_]+$/.test(dbConfig.database || '')
+    ? dbConfig.database
+    : 'loanvault_db';
+  const schemaSql = rawSql.replace(/\bloanvault_db\b/g, safeDbName);
 
   const connection = await mysql.createConnection({
     host: dbConfig.host,

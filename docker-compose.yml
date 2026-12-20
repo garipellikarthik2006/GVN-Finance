@@ -1,0 +1,49 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: loanvault-mysql-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-ChangeMeDbPass123!}
+      MYSQL_DATABASE: ${DB_NAME:-loanvault_db}
+    expose:
+      - "3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_PASSWORD:-ChangeMeDbPass123!}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: loanvault-app
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-5000}
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: ${DB_USER:-root}
+      DB_PASSWORD: ${DB_PASSWORD:-ChangeMeDbPass123!}
+      DB_NAME: ${DB_NAME:-loanvault_db}
+    ports:
+      - "${PORT:-5000}:${PORT:-5000}"
+    volumes:
+      - uploads_data:/app/backend/uploads
+      - tessdata_cache:/app/backend/.tessdata-cache
+    command: sh -c "npm run db:init && npm start"
+
+volumes:
+  mysql_data:
+  uploads_data:
+  tessdata_cache:
