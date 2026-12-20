@@ -1,0 +1,394 @@
+const fs = require('fs');
+const path = require('path');
+const { query } = require('../config/database');
+const borrowerModel = require('../models/borrowerModel');
+const riskService = require('../services/riskService');
+const faceMatchService = require('../services/faceMatchService');
+const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
+const { logAudit } = require('../utils/auditLogger');
+const { sanitizeString, isValidPhone, normalizePhone, assertNonNegativeNumber } = require('../utils/validator');
+
+// GET /api/borrowers (Admin only)
+const listBorrowers = asyncHandler(async (req, res) => {
+  const { search = '', status = '', sort_by = 'created_at', sort_dir = 'DESC', limit = 50, offset = 0 } = req.query;
+  const data = await borrowerModel.findAllWithSummary({
+    search,
+    status,
+    sortBy: sort_by,
+    sortDir: sort_dir,
+    limit,
+    offset,
+  });
+  res.json({ success: true, ...data });
+});
+
+// GET /api/borrowers/:id (Admin or self)
+const getBorrowerProfile = asyncHandler(async (req, res) => {
+  const borrowerId = Number(req.params.id);
+  const borrower = await borrowerModel.findById(borrowerId);
+  if (!borrower) throw new AppError('Borrower not found.', 404);
+
+  const [applications, loans, transactions, documents, collaterals, schedules] = await Promise.all([
+    query('SELECT * FROM loan_applications WHERE borrower_id = ? ORDER BY submitted_at DESC', [borrowerId]),
+    query('SELECT * FROM loans WHERE borrower_id = ? ORDER BY created_at DESC', [borrowerId]),
+    query(
+      `SELECT t.*, l.loan_code FROM transactions t
+       JOIN loans l ON l.id = t.loan_id
+       WHERE t.borrower_id = ? ORDER BY t.transaction_date DESC`,
+      [borrowerId]
+    ),
+    query(
+      `SELECT id, borrower_id, application_id, loan_id, document_type, original_filename,
+              mime_type, file_size, is_duplicate, document_expiry_date, is_expired,
+              verification_status, verification_notes, mismatched_fields, missing_fields, created_at
+       FROM borrower_documents WHERE borrower_id = ? ORDER BY created_at DESC`,
+      [borrowerId]
+    ),
+    query('SELECT * FROM collaterals WHERE borrower_id = ? ORDER BY created_at DESC', [borrowerId]),
+    query(
+      `SELECT ps.*, l.loan_code FROM payment_schedules ps
+       JOIN loans l ON l.id = ps.loan_id
+       WHERE ps.borrower_id = ? ORDER BY ps.due_date ASC`,
+      [borrowerId]
+    ),
+  ]);
+
+  const activeLoans = loans.filter((l) => ['Active', 'Overdue', 'Pending Activation'].includes(l.status));
+  const previousLoans = loans.filter((l) => ['Settled', 'Closed', 'Defaulted'].includes(l.status));
+  const totalPrincipalOutstanding = activeLoans.reduce((s, l) => s + Number(l.principal_outstanding || 0), 0);
+  const totalInterestOutstanding = activeLoans.reduce((s, l) => s + Number(l.interest_outstanding || 0), 0);
+
+  let riskAssessment = null;
+  if (req.user.role === 'admin') {
+    riskAssessment = await riskService.assessBorrowerRisk(borrowerId);
+  }
+
+  res.json({
+    success: true,
+    profile: borrower,
+    summary: {
+      active_loans_count: activeLoans.length,
+      previous_loans_count: previousLoans.length,
+      total_principal_outstanding: Number(totalPrincipalOutstanding.toFixed(2)),
+      total_interest_outstanding: Number(totalInterestOutstanding.toFixed(2)),
+      total_outstanding: Number((totalPrincipalOutstanding + totalInterestOutstanding).toFixed(2)),
+    },
+    applications,
+    active_loans: activeLoans,
+    previous_loans: previousLoans,
+    schedules,
+    transactions,
+    documents,
+    collaterals,
+    ...(riskAssessment ? { risk_assessment: riskAssessment } : {}),
+  });
+});
+
+// PUT /api/borrowers/:id (Admin or self)
+const updateBorrowerProfile = asyncHandler(async (req, res) => {
+  const borrowerId = Number(req.params.id);
+  const existing = await borrowerModel.findById(borrowerId);
+  if (!existing) throw new AppError('Borrower not found.', 404);
+
+  const {
+    full_name, dob, mobile, residential_address, occupation,
+    monthly_income, id_type, id_number,
+    emergency_contact_name, emergency_contact_phone, emergency_contact_relation,
+    bank_account_holder, bank_account_number, bank_ifsc, bank_name, upi_id,
+  } = req.body;
+
+  if (mobile && !isValidPhone(mobile)) {
+    throw new AppError('Invalid mobile number format.', 400);
+  }
+  if (emergency_contact_phone && !isValidPhone(emergency_contact_phone)) {
+    throw new AppError('Invalid emergency contact phone format.', 400);
+  }
+  const incomeVal = monthly_income !== undefined
+    ? assertNonNegativeNumber(monthly_income, 'Monthly income')
+    : null;
+
+  await query(
+    `UPDATE borrowers SET
+      full_name = COALESCE(?, full_name),
+      dob = COALESCE(?, dob),
+      mobile = COALESCE(?, mobile),
+      residential_address = COALESCE(?, residential_address),
+      occupation = COALESCE(?, occupation),
+      monthly_income = COALESCE(?, monthly_income),
+      id_type = COALESCE(?, id_type),
+      id_number = COALESCE(?, id_number),
+      emergency_contact_name = COALESCE(?, emergency_contact_name),
+      emergency_contact_phone = COALESCE(?, emergency_contact_phone),
+      emergency_contact_relation = COALESCE(?, emergency_contact_relation),
+      bank_account_holder = COALESCE(?, bank_account_holder),
+      bank_account_number = COALESCE(?, bank_account_number),
+      bank_ifsc = COALESCE(?, bank_ifsc),
+      bank_name = COALESCE(?, bank_name),
+      upi_id = COALESCE(?, upi_id)
+     WHERE id = ?`,
+    [
+      full_name ? sanitizeString(full_name, 140) : null,
+      dob ? sanitizeString(dob, 20) : null,
+      mobile ? normalizePhone(mobile) : null,
+      residential_address ? sanitizeString(residential_address, 600) : null,
+      occupation ? sanitizeString(occupation, 120) : null,
+      incomeVal,
+      id_type ? sanitizeString(id_type, 40) : null,
+      id_number ? sanitizeString(id_number, 64) : null,
+      emergency_contact_name ? sanitizeString(emergency_contact_name, 120) : null,
+      emergency_contact_phone ? normalizePhone(emergency_contact_phone) : null,
+      emergency_contact_relation ? sanitizeString(emergency_contact_relation, 60) : null,
+      bank_account_holder !== undefined ? (sanitizeString(bank_account_holder, 140) || null) : null,
+      bank_account_number !== undefined ? (sanitizeString(bank_account_number, 40).replace(/\s+/g, '') || null) : null,
+      bank_ifsc !== undefined ? (sanitizeString(bank_ifsc, 20).toUpperCase() || null) : null,
+      bank_name !== undefined ? (sanitizeString(bank_name, 120) || null) : null,
+      upi_id !== undefined ? (sanitizeString(upi_id, 120) || null) : null,
+      borrowerId,
+    ]
+  );
+
+  await logAudit({
+    actorRole: req.user.role,
+    actorId: req.user.id,
+    action: 'UPDATE_BORROWER_PROFILE',
+    entityType: 'borrower',
+    entityId: borrowerId,
+    req,
+  });
+
+  const updated = await borrowerModel.findById(borrowerId);
+  res.json({ success: true, message: 'Borrower profile updated.', profile: updated });
+});
+
+// PATCH /api/borrowers/:id/status (Admin only)
+const updateBorrowerStatus = asyncHandler(async (req, res) => {
+  const borrowerId = Number(req.params.id);
+  const { status } = req.body;
+  if (!['active', 'inactive', 'blocked'].includes(status)) {
+    throw new AppError('Invalid borrower status.', 400);
+  }
+  const existing = await borrowerModel.findById(borrowerId);
+  if (!existing) throw new AppError('Borrower not found.', 404);
+
+  await query('UPDATE borrowers SET status = ? WHERE id = ?', [status, borrowerId]);
+  await logAudit({
+    actorRole: 'admin',
+    actorId: req.user.id,
+    action: 'UPDATE_BORROWER_STATUS',
+    entityType: 'borrower',
+    entityId: borrowerId,
+    details: { status },
+    req,
+  });
+
+  res.json({ success: true, message: `Borrower status updated to ${status}.` });
+});
+
+// GET /api/borrowers/:id/risk (Admin only)
+const getBorrowerRisk = asyncHandler(async (req, res) => {
+  const borrowerId = Number(req.params.id);
+  const assessment = await riskService.assessBorrowerRisk(borrowerId);
+  if (!assessment) throw new AppError('Borrower not found.', 404);
+  res.json({ success: true, risk_assessment: assessment });
+});
+
+// GET /api/borrowers/:id/face-photo (Admin or self borrower)
+const getFacePhoto = asyncHandler(async (req, res) => {
+  const borrowerId = Number(req.params.id);
+  const rows = await query('SELECT face_photo_path FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
+  if (rows.length === 0 || !rows[0].face_photo_path) {
+    throw new AppError('Face scan photo not found.', 404);
+  }
+  const resolved = path.resolve(rows[0].face_photo_path);
+  if (!fs.existsSync(resolved)) {
+    throw new AppError('Face scan file is missing on server.', 404);
+  }
+  res.setHeader('Cache-Control', 'private, no-cache, must-revalidate');
+  return res.sendFile(resolved);
+});
+
+async function executeBorrowerFaceMatch(borrowerId, { documentId = null, applicationId = null, verifiedBy = null, req = null } = {}) {
+  const [borrower] = await query(
+    'SELECT id, full_name, face_photo_path FROM borrowers WHERE id = ? LIMIT 1',
+    [borrowerId]
+  );
+  if (!borrower) throw new AppError('Borrower not found.', 404);
+  if (!borrower.face_photo_path || !fs.existsSync(path.resolve(borrower.face_photo_path))) {
+    throw new AppError('Borrower has not completed a live face scan selfie yet.', 400);
+  }
+
+  let docRows = [];
+  if (documentId) {
+    docRows = await query(
+      'SELECT id, application_id, document_type, original_filename, file_path, mime_type, extracted_data FROM borrower_documents WHERE id = ? AND borrower_id = ? LIMIT 1',
+      [Number(documentId), borrowerId]
+    );
+  } else if (applicationId) {
+    docRows = await query(
+      "SELECT id, application_id, document_type, original_filename, file_path, mime_type, extracted_data FROM borrower_documents WHERE borrower_id = ? AND application_id = ? AND document_type = 'identity_proof' ORDER BY created_at DESC, id DESC LIMIT 1",
+      [borrowerId, Number(applicationId)]
+    );
+  }
+  if (docRows.length === 0) {
+    docRows = await query(
+      "SELECT id, application_id, document_type, original_filename, file_path, mime_type, extracted_data FROM borrower_documents WHERE borrower_id = ? AND document_type = 'identity_proof' ORDER BY created_at DESC, id DESC LIMIT 1",
+      [borrowerId]
+    );
+  }
+
+  if (docRows.length === 0) {
+    throw new AppError('No identity proof document (Aadhaar/PAN/Passport) found for this borrower.', 404);
+  }
+  const idDoc = docRows[0];
+
+  const faceMatch = await faceMatchService.compareSelfieWithIdDocument({
+    selfiePath: path.resolve(borrower.face_photo_path),
+    selfieMime: 'image/jpeg',
+    documentPath: path.resolve(idDoc.file_path),
+    documentMime: idDoc.mime_type,
+    documentId: idDoc.id,
+    documentName: idDoc.original_filename,
+  });
+
+  await query(
+    `UPDATE borrowers SET
+       face_match_status = ?,
+       face_match_score = ?,
+       face_match_details = ?,
+       face_matched_at = NOW()
+     WHERE id = ?`,
+    [faceMatch.status, faceMatch.similarity_score, JSON.stringify(faceMatch), borrowerId]
+  );
+
+  // Sync face_match onto the compared identity document's extracted_data JSON
+  let extracted = {};
+  try {
+    extracted = typeof idDoc.extracted_data === 'object' && idDoc.extracted_data
+      ? { ...idDoc.extracted_data }
+      : JSON.parse(idDoc.extracted_data || '{}');
+  } catch {
+    extracted = {};
+  }
+  extracted.face_match = faceMatch;
+  await query('UPDATE borrower_documents SET extracted_data = ? WHERE id = ?', [JSON.stringify(extracted), idDoc.id]);
+
+  const vrStatus = faceMatch.status === 'Matched' ? 'Verified' : (faceMatch.status === 'Mismatch' ? 'Rejected' : 'Needs Review');
+  await query(
+    `INSERT INTO verification_records (entity_type, entity_id, borrower_id, application_id, status, ocr_comparison_summary, notes, verified_by)
+     VALUES ('borrower', ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      borrowerId,
+      borrowerId,
+      idDoc.application_id || null,
+      vrStatus,
+      JSON.stringify({ face_match: faceMatch }),
+      faceMatch.reason,
+      verifiedBy,
+    ]
+  );
+
+  if (req) {
+    await logAudit({
+      actorRole: req.user?.role || 'system',
+      actorId: req.user?.id || null,
+      action: 'BIOMETRIC_FACE_MATCH',
+      entityType: 'borrower',
+      entityId: borrowerId,
+      details: {
+        document_id: idDoc.id,
+        status: faceMatch.status,
+        similarity_score: faceMatch.similarity_score,
+        distance: faceMatch.distance,
+      },
+      req,
+    });
+  }
+
+  return faceMatch;
+}
+
+// POST /api/borrowers/:id/face-photo (Borrower updates/completes face scan)
+const uploadBorrowerFacePhoto = asyncHandler(async (req, res) => {
+  const borrowerId = Number(req.params.id);
+  if (!req.file) {
+    throw new AppError('Please capture a live face photo first.', 400);
+  }
+
+  const faceCheck = await faceMatchService.verifySelfiePresence(req.file.path, req.file.mimetype);
+  if (!faceCheck.valid) {
+    if (fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch { /* ignore */ }
+    }
+    throw new AppError(faceCheck.reason, 400);
+  }
+
+  await query(
+    'UPDATE borrowers SET face_photo_path = ?, face_scan_verified = 1, face_scanned_at = NOW(), face_match_status = ?, face_match_score = NULL, face_match_details = NULL, face_matched_at = NULL WHERE id = ?',
+    [req.file.path, 'Not Checked', borrowerId]
+  );
+  await logAudit({
+    actorRole: req.user.role,
+    actorId: req.user.id,
+    action: 'UPLOAD_FACE_SCAN',
+    entityType: 'borrower',
+    entityId: borrowerId,
+    details: { selfie_confidence: faceCheck.confidence },
+    req,
+  });
+
+  // Automatically compare against existing identity_proof document if one is already uploaded
+  let faceMatch = null;
+  try {
+    const existingIdDocs = await query(
+      "SELECT id FROM borrower_documents WHERE borrower_id = ? AND document_type = 'identity_proof' ORDER BY created_at DESC, id DESC LIMIT 1",
+      [borrowerId]
+    );
+    if (existingIdDocs.length > 0) {
+      faceMatch = await executeBorrowerFaceMatch(borrowerId, {
+        documentId: existingIdDocs[0].id,
+        req,
+      });
+    }
+  } catch (err) {
+    console.warn('Auto biometric face match after selfie upload skipped:', err.message);
+  }
+
+  res.json({
+    success: true,
+    message: faceMatch
+      ? `Live face scan verified (${Math.round(faceCheck.confidence * 100)}% detection). ID match: ${faceMatch.status}${faceMatch.similarity_score !== null ? ` (${faceMatch.similarity_score}%)` : ''}.`
+      : 'Live face scan verified and saved successfully.',
+    selfie_confidence: faceCheck.confidence,
+    face_match: faceMatch,
+  });
+});
+
+// POST /api/borrowers/:id/face-match (Admin runs biometric selfie vs ID card comparison)
+const runBorrowerFaceMatch = asyncHandler(async (req, res) => {
+  const borrowerId = Number(req.params.id);
+  const documentId = req.body?.document_id ? Number(req.body.document_id) : null;
+  const applicationId = req.body?.application_id ? Number(req.body.application_id) : null;
+  const faceMatch = await executeBorrowerFaceMatch(borrowerId, {
+    documentId,
+    applicationId,
+    verifiedBy: req.user.id,
+    req,
+  });
+  res.json({
+    success: true,
+    message: faceMatch.reason,
+    face_match: faceMatch,
+  });
+});
+
+module.exports = {
+  listBorrowers,
+  getBorrowerProfile,
+  updateBorrowerProfile,
+  updateBorrowerStatus,
+  getBorrowerRisk,
+  getFacePhoto,
+  uploadBorrowerFacePhoto,
+  runBorrowerFaceMatch,
+  executeBorrowerFaceMatch,
+};

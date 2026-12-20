@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Loan Applications – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card">
+          <div class="table-toolbar">
+            <div class="search-input-wrap">
+              <i data-lucide="search" width="16" height="16" class="search-input-icon"></i>
+              <input type="text" id="appSearchInput" class="form-control" placeholder="Search application ID, borrower or purpose..." />
+            </div>
+            <select id="appStatusFilter" class="form-select" style="width:220px;">
+              <option value="">All Application Statuses</option>
+              <option value="Pending">Pending</option>
+              <option value="Under Review">Under Review</option>
+              <option value="Additional Information Required">Additional Info Required</option>
+              <option value="Approved">Approved</option>
+              <option value="Rejected">Rejected</option>
+            </select>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Application ID</th>
+                  <th>Borrower</th>
+                  <th>Requested Amount</th>
+                  <th>Terms</th>
+                  <th>Collateral</th>
+                  <th>Docs</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="appsTableBody"></tbody>
+            </table>
+          </div>
+          <div class="table-footer" id="appsPagination"></div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Application Review & Approval Modal -->
+  <div class="modal-backdrop" id="appReviewModal">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3>Application Review &amp; Loan Approval</h3>
+        <button class="btn btn-ghost btn-icon" id="closeAppModal"><i data-lucide="x" width="18" height="18"></i></button>
+      </div>
+      <div class="modal-body" id="appReviewBody"></div>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/onlinePayments.js"></script>
+  <script src="/assets/js/applications.js"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => LVApplications.initAdmin());</script>
+</body>
+</html>

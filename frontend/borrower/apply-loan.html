@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Apply for Loan – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card" style="max-width:920px;margin:0 auto;">
+          <div class="card-body">
+            <!-- 5-Step Stepper -->
+            <div class="stepper">
+              <div class="step-item active" data-step-pill="1"><div class="step-circle">1</div><div class="step-label">Personal Info</div></div>
+              <div class="step-item" data-step-pill="2"><div class="step-circle">2</div><div class="step-label">Loan Details</div></div>
+              <div class="step-item" data-step-pill="3"><div class="step-circle">3</div><div class="step-label">Collateral</div></div>
+              <div class="step-item" data-step-pill="4"><div class="step-circle">4</div><div class="step-label">Documents</div></div>
+              <div class="step-item" data-step-pill="5"><div class="step-circle">5</div><div class="step-label">Review &amp; Submit</div></div>
+            </div>
+
+            <form id="wizardForm">
+              <!-- STEP 1: PERSONAL INFORMATION -->
+              <div id="wizardStep1">
+                <h3 class="mb-3" style="font-size:17px;">Step 1: Confirm Personal Information</h3>
+                <div class="form-grid">
+                  <div class="form-group"><label class="form-label">Full Name</label><input type="text" name="full_name" class="form-control" readonly /></div>
+                  <div class="form-group"><label class="form-label">Mobile Number</label><input type="text" name="mobile" class="form-control" readonly /></div>
+                  <div class="form-group"><label class="form-label">Occupation <span class="req">*</span></label><input type="text" name="occupation" class="form-control" required /></div>
+                  <div class="form-group"><label class="form-label">Monthly Income (₹) <span class="req">*</span></label><input type="number" name="monthly_income" class="form-control" min="1" required /></div>
+                  <div class="form-group form-full"><label class="form-label">Residential Address <span class="req">*</span></label><input type="text" name="residential_address" class="form-control" required /></div>
+                  <div class="form-full mt-2"><h4 style="font-size:14px;border-top:1px solid var(--border);padding-top:12px;">Receiving Bank Account &amp; UPI (All Required)</h4></div>
+                  <div class="form-group"><label class="form-label">Account Holder Name <span class="req">*</span></label><input type="text" name="bank_account_holder" class="form-control" placeholder="As per bank account" required /></div>
+                  <div class="form-group"><label class="form-label">Bank Name <span class="req">*</span></label><input type="text" name="bank_name" class="form-control" placeholder="e.g., SBI / HDFC" required /></div>
+                  <div class="form-group"><label class="form-label">Bank Account Number <span class="req">*</span></label><input type="text" name="bank_account_number" class="form-control" placeholder="Account number" required /></div>
+                  <div class="form-group"><label class="form-label">IFSC Code <span class="req">*</span></label><input type="text" name="bank_ifsc" class="form-control" placeholder="e.g., SBIN0001234" required /></div>
+                  <div class="form-group form-full"><label class="form-label">UPI ID <span class="req">*</span></label><input type="text" name="upi_id" class="form-control" placeholder="yourname@okaxis" required /></div>
+                </div>
+              </div>
+
+              <!-- STEP 2: LOAN DETAILS -->
+              <div id="wizardStep2" class="hidden">
+                <h3 class="mb-3" style="font-size:17px;">Step 2: Loan Details</h3>
+                <div class="form-grid">
+                  <div class="form-group"><label class="form-label">Requested Amount (₹) <span class="req">*</span></label><input type="number" name="requested_amount" class="form-control" min="1000" step="500" placeholder="100000" required /></div>
+                  <div class="form-group"><label class="form-label">Loan Purpose <span class="req">*</span></label><input type="text" name="loan_purpose" class="form-control" placeholder="e.g., Business working capital" required /></div>
+                  <div class="form-group"><label class="form-label">Preferred Duration (Months) <span class="req">*</span></label><input type="number" name="preferred_duration_months" class="form-control" value="12" min="1" max="120" required /></div>
+                  <div class="form-group"><label class="form-label">Proposed Monthly Interest Rate (%) <span class="req">*</span></label><input type="number" name="proposed_interest_rate" class="form-control" value="2.0" min="0.1" step="0.1" required /></div>
+                  <div class="form-group">
+                    <label class="form-label">Interest Calculation Preference <span class="req">*</span></label>
+                    <select name="interest_method" class="form-select" required>
+                      <option value="simple_monthly">Simple Monthly Interest</option>
+                      <option value="installment_emi">Installment (EMI)</option>
+                      <option value="simple_annual">Simple Annual Interest</option>
+                      <option value="periodic">Periodic Interest</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Preferred Repayment Frequency <span class="req">*</span></label>
+                    <select name="preferred_repayment_frequency" class="form-select" required>
+                      <option value="monthly">Monthly</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="biweekly">Bi-Weekly</option>
+                      <option value="quarterly">Quarterly</option>
+                      <option value="lump_sum">Lump Sum</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <!-- STEP 3: COLLATERAL INFORMATION -->
+              <div id="wizardStep3" class="hidden">
+                <h3 class="mb-3" style="font-size:17px;">Step 3: Collateral Information</h3>
+                <div class="choice-grid mb-4">
+                  <div class="choice-card selected" data-collateral-choice="gold"><strong>Gold</strong><span>Jewellery / Coins</span></div>
+                  <div class="choice-card" data-collateral-choice="vehicle"><strong>Vehicle</strong><span>Car / Bike / Truck</span></div>
+                  <div class="choice-card" data-collateral-choice="property"><strong>Property</strong><span>Land / House</span></div>
+                  <div class="choice-card" data-collateral-choice="other"><strong>Other Asset</strong><span>Equipment / FD</span></div>
+                </div>
+
+                <div class="form-grid mb-3">
+                  <div class="form-group"><label class="form-label">Collateral Title <span class="req">*</span></label><input type="text" name="collateral_title" class="form-control" placeholder="e.g., 22K Gold Necklace 35g" required /></div>
+                  <div class="form-group"><label class="form-label">Estimated Value (₹) <span class="req">*</span></label><input type="number" name="collateral_estimated_value" class="form-control" min="1" step="500" required /></div>
+                </div>
+
+                <!-- Gold Fields -->
+                <div id="collateralFields_gold" class="form-grid-3">
+                  <div class="form-group"><label class="form-label">Gold Type <span class="req">*</span></label><input type="text" name="gold_type" class="form-control" placeholder="Necklace / Bangles / Coins" /></div>
+                  <div class="form-group"><label class="form-label">Weight (grams) <span class="req">*</span></label><input type="number" name="gold_weight_grams" class="form-control" min="0.1" step="0.01" /></div>
+                  <div class="form-group"><label class="form-label">Purity <span class="req">*</span></label><input type="text" name="gold_purity" class="form-control" placeholder="22K (916) / 24K" /></div>
+                </div>
+
+                <!-- Vehicle Fields -->
+                <div id="collateralFields_vehicle" class="form-grid hidden">
+                  <div class="form-group"><label class="form-label">Vehicle Category <span class="req">*</span></label><input type="text" name="vehicle_category" class="form-control" placeholder="Car / Two-Wheeler / Commercial" /></div>
+                  <div class="form-group"><label class="form-label">Registration Number <span class="req">*</span></label><input type="text" name="vehicle_reg_number" class="form-control" placeholder="KA-01-AB-1234" /></div>
+                  <div class="form-group"><label class="form-label">Manufacturer <span class="req">*</span></label><input type="text" name="vehicle_manufacturer" class="form-control" placeholder="Maruti / Hyundai / Tata" /></div>
+                  <div class="form-group"><label class="form-label">Model <span class="req">*</span></label><input type="text" name="vehicle_model" class="form-control" placeholder="Swift / Creta" /></div>
+                  <div class="form-group"><label class="form-label">RC Details <span class="req">*</span></label><input type="text" name="vehicle_rc_details" class="form-control" placeholder="RC # / Validity" /></div>
+                  <div class="form-group"><label class="form-label">Insurance Information <span class="req">*</span></label><input type="text" name="vehicle_insurance_info" class="form-control" placeholder="Policy # &amp; Expiry" /></div>
+                </div>
+
+                <!-- Property Fields -->
+                <div id="collateralFields_property" class="form-grid hidden">
+                  <div class="form-group"><label class="form-label">Property Type <span class="req">*</span></label><input type="text" name="property_type" class="form-control" placeholder="Residential Plot / Flat / Commercial" /></div>
+                  <div class="form-group"><label class="form-label">Location <span class="req">*</span></label><input type="text" name="property_location" class="form-control" placeholder="Survey No, Area, City" /></div>
+                  <div class="form-group form-full"><label class="form-label">Property Description <span class="req">*</span></label><textarea name="property_description" class="form-textarea" rows="2"></textarea></div>
+                </div>
+
+                <div class="form-group mt-3">
+                  <label class="form-label">Ownership Evidence Notes <span class="req">*</span></label>
+                  <input type="text" name="ownership_evidence_notes" class="form-control" placeholder="Invoice #, Sale Deed #, or RC ownership notes (subject to physical verification)" required />
+                </div>
+              </div>
+
+              <!-- STEP 4: DOCUMENT UPLOAD -->
+              <div id="wizardStep4" class="hidden">
+                <h3 class="mb-3" style="font-size:17px;">Step 4: Supporting Documents <span class="req">*</span></h3>
+                <p class="text-muted mb-3" style="font-size:12.5px;">At least one supporting document (Identity Proof / Collateral Proof / Asset Photo) is mandatory.</p>
+                <div class="form-grid mb-3">
+                  <div class="form-group">
+                    <label class="form-label">Document Category</label>
+                    <select id="wizardDocType" class="form-select">
+                      <option value="identity_proof">Identity Proof (Aadhaar / PAN / Passport)</option>
+                      <option value="address_proof">Address Proof</option>
+                      <option value="income_proof">Income Proof / Bank Statement</option>
+                      <option value="gold_document">Gold Purchase Invoice</option>
+                      <option value="vehicle_rc">Vehicle Registration (RC) / Insurance</option>
+                      <option value="property_document">Property Ownership Deed</option>
+                      <option value="asset_photo">Asset Photograph</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Select File (PDF, PNG, JPG, WEBP — max 10MB)</label>
+                    <div class="flex gap-2">
+                      <input type="file" id="wizardDocFiles" class="form-control" accept=".pdf,.png,.jpg,.jpeg,.webp" />
+                      <button type="button" id="addQueuedDocBtn" class="btn btn-outline">Add</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="queuedFilesList"></div>
+              </div>
+
+              <!-- STEP 5: REVIEW AND SUBMIT -->
+              <div id="wizardStep5" class="hidden">
+                <h3 class="mb-3" style="font-size:17px;">Step 5: Review &amp; Submit Application</h3>
+                <div id="wizardReviewSummary" class="mb-4"></div>
+                <p class="text-muted" style="font-size:12.5px;">
+                  By submitting, you confirm that all personal, collateral, and document details are accurate and subject to physical and authorized verification by the lender.
+                </p>
+              </div>
+
+              <div class="flex justify-between mt-6">
+                <button type="button" id="wizardPrevBtn" class="btn btn-outline hidden">Previous</button>
+                <div class="flex gap-2" style="margin-left:auto;">
+                  <button type="button" id="wizardNextBtn" class="btn btn-primary">Next Step</button>
+                  <button type="submit" id="wizardSubmitBtn" class="btn btn-success hidden">Submit Loan Application</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/applications.js"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => LVApplications.initBorrowerWizard());</script>
+</body>
+</html>

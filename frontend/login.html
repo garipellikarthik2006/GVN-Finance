@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+</head>
+<body class="page-enter">
+  <div class="auth-page">
+    <aside class="auth-brand-panel">
+      <div>
+        <div class="flex items-center gap-3 mb-4">
+          <div class="brand-mark">GVN</div>
+          <span style="font-size:20px;font-weight:800;color:#fff;letter-spacing:-0.02em;">GVN Finance</span>
+        </div>
+        <h1>Smart Lending &amp; Collateral Management</h1>
+        <p>Dedicated portals for the Authorized Lender and registered Borrowers with bank-grade security.</p>
+        <div style="margin-top:24px;border-radius:16px;overflow:hidden;position:relative;border:1px solid rgba(255,255,255,0.08);background:#070B14;">
+          <img src="/assets/images/hero-vault.jpg" alt="GVN Finance Security Core" style="width:100%;height:148px;object-fit:cover;opacity:0.78;display:block;-webkit-mask-image:linear-gradient(180deg,#000 50%,transparent 100%);mask-image:linear-gradient(180deg,#000 50%,transparent 100%);" />
+          <div style="position:absolute;bottom:10px;left:12px;right:12px;display:flex;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:11px;font-weight:600;padding:4px 9px;border-radius:999px;background:rgba(15,23,42,0.82);color:#93C5FD;border:1px solid rgba(59,130,246,0.3);">256-Bit JWT</span>
+            <span style="font-size:11px;font-weight:600;padding:4px 9px;border-radius:999px;background:rgba(15,23,42,0.82);color:#86EFAC;border:1px solid rgba(34,197,94,0.3);">ACID MySQL Ledger</span>
+            <span style="font-size:11px;font-weight:600;padding:4px 9px;border-radius:999px;background:rgba(15,23,42,0.82);color:#E2E8F0;border:1px solid rgba(255,255,255,0.16);">Live Face KYC</span>
+          </div>
+        </div>
+        <ul class="auth-feature-list" style="margin-top:20px;">
+          <li><i data-lucide="check-circle-2" width="18" height="18" style="color:#60A5FA;flex-shrink:0;"></i> Automated daily repayment reminders &amp; one-tap calling</li>
+          <li><i data-lucide="check-circle-2" width="18" height="18" style="color:#60A5FA;flex-shrink:0;"></i> Gold, vehicle &amp; property collateral tracking</li>
+          <li><i data-lucide="check-circle-2" width="18" height="18" style="color:#60A5FA;flex-shrink:0;"></i> Razorpay payouts &amp; decimal-safe interest ledger</li>
+          <li><i data-lucide="check-circle-2" width="18" height="18" style="color:#60A5FA;flex-shrink:0;"></i> Instant PDF receipts &amp; dual-pass OCR verification</li>
+        </ul>
+      </div>
+      <div style="font-size:12.5px;color:#64748B;">
+        &copy; 2026 GVN Finance. Private &amp; Encrypted.
+      </div>
+    </aside>
+
+    <main class="auth-form-panel">
+      <div class="card auth-card">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h2 style="font-size:22px;">Welcome Back</h2>
+            <p class="text-muted" style="font-size:13px;">Choose your portal to sign in securely</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" class="btn btn-outline btn-sm" id="lvThemeToggle" title="Toggle Theme"></button>
+            <a href="/index.html" class="btn btn-ghost btn-sm">Home</a>
+          </div>
+        </div>
+
+        <div class="tabs-bar mb-4">
+          <button type="button" class="tab-pill active" data-login-role="borrower">
+            <i data-lucide="user" width="15" height="15"></i> Borrower Portal
+          </button>
+          <button type="button" class="tab-pill" data-login-role="admin">
+            <i data-lucide="shield-check" width="15" height="15"></i> Lender / Owner
+          </button>
+        </div>
+
+        <!-- Borrower Login Form -->
+        <form id="borrowerLoginForm" novalidate>
+          <div class="form-group mb-3">
+            <label class="form-label">Email or Mobile Number <span class="req">*</span></label>
+            <input type="text" name="identifier" class="form-control" placeholder="ramu.naidu@example.com or +919848011111" required />
+            <div class="field-error"></div>
+          </div>
+          <div class="form-group mb-4">
+            <label class="form-label">Password <span class="req">*</span></label>
+            <div style="position:relative;">
+              <input type="password" name="password" id="borrowerLoginPassword" class="form-control" style="padding-right:44px;" placeholder="Enter your password" required />
+              <button type="button" class="btn btn-ghost btn-icon" data-toggle-pw="#borrowerLoginPassword" aria-label="Show password" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);width:34px;height:34px;">
+                <i data-lucide="eye" width="16" height="16"></i>
+              </button>
+            </div>
+            <div class="field-error"></div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Sign In as Borrower</button>
+          <div class="flex justify-between items-center mt-4" style="font-size:13px;">
+            <a href="#" id="openForgotBtn">Forgot password?</a>
+            <span>New borrower? <a href="/register.html" style="font-weight:600;">Register here</a></span>
+          </div>
+        </form>
+
+        <!-- Single Authorized Lender Login Form -->
+        <form id="lenderLoginForm" class="hidden" novalidate>
+          <div class="badge badge-primary mb-3">Single Authorized Lender Console</div>
+          <div class="form-group mb-3">
+            <label class="form-label">Lender Email <span class="req">*</span></label>
+            <input type="email" name="email" class="form-control" placeholder="owner@loanvault.local" required />
+            <div class="field-error"></div>
+          </div>
+          <div class="form-group mb-4">
+            <label class="form-label">Master Password <span class="req">*</span></label>
+            <div style="position:relative;">
+              <input type="password" name="password" id="lenderLoginPassword" class="form-control" style="padding-right:44px;" placeholder="Enter lender password" required />
+              <button type="button" class="btn btn-ghost btn-icon" data-toggle-pw="#lenderLoginPassword" aria-label="Show password" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);width:34px;height:34px;">
+                <i data-lucide="eye" width="16" height="16"></i>
+              </button>
+            </div>
+            <div class="field-error"></div>
+          </div>
+          <button type="submit" class="btn btn-navy btn-lg" style="width:100%;">Sign In to Lender Console</button>
+          <div class="mt-3 text-muted" style="font-size:12px;">
+            Public lender registration is disabled for security. Lender account is provisioned via secure setup.
+          </div>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <!-- Password Reset Modal -->
+  <div class="modal-backdrop" id="forgotPasswordModal">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>Password Reset</h3>
+        <button class="btn btn-ghost btn-icon" id="closeForgotBtn"><i data-lucide="x" width="18" height="18"></i></button>
+      </div>
+      <div class="modal-body">
+        <form id="forgotRequestForm" class="mb-4">
+          <h4 style="font-size:14px;margin-bottom:8px;">1. Request Reset Token</h4>
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Account Role</label>
+              <select name="role" class="form-select">
+                <option value="borrower">Borrower</option>
+                <option value="admin">Lender (Admin)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Registered Email</label>
+              <input type="email" name="email" class="form-control" required />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-outline btn-sm mt-3">Send Reset Token</button>
+        </form>
+        <hr style="border:none;border-top:1px solid var(--border);margin:16px 0;" />
+        <form id="forgotConfirmForm">
+          <h4 style="font-size:14px;margin-bottom:8px;">2. Confirm New Password</h4>
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Account Role</label>
+              <select name="role" class="form-select">
+                <option value="borrower">Borrower</option>
+                <option value="admin">Lender (Admin)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Reset Token</label>
+              <input type="text" name="token" class="form-control" placeholder="Paste token" required />
+            </div>
+            <div class="form-group form-full">
+              <label class="form-label">New Password (min 8 chars)</label>
+              <input type="password" name="new_password" class="form-control" minlength="8" required />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm mt-3">Update Password</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/validation.js"></script>
+  <script src="/assets/js/auth.js"></script>
+</body>
+</html>

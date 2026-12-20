@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Document Verification &amp; OCR – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card mb-4" style="padding:14px 18px;border-left:4px solid var(--primary);">
+          <strong>OCR Verification Notice:</strong> Automated OCR extracts text and flags potential mismatches, duplicates, or expiry dates, but cannot guarantee legal authenticity. Always manually inspect sensitive documents.
+        </div>
+
+        <div class="card">
+          <div class="table-toolbar">
+            <div class="search-input-wrap">
+              <i data-lucide="search" width="16" height="16" class="search-input-icon"></i>
+              <input type="text" id="docSearch" class="form-control" placeholder="Search borrower or filename..." />
+            </div>
+            <select id="docStatusFilter" class="form-select" style="width:190px;">
+              <option value="">All Verification</option>
+              <option value="Needs Review">Needs Review</option>
+              <option value="Verified">Verified</option>
+              <option value="Rejected">Rejected</option>
+            </select>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Document</th>
+                  <th>Borrower</th>
+                  <th>Type</th>
+                  <th>Automated Flags</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="docsTableBody"></tbody>
+            </table>
+          </div>
+          <div class="table-footer" id="documentsPagination"></div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Document Preview & OCR Comparison Modal -->
+  <div class="modal-backdrop" id="docReviewModal">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3>Document Preview &amp; OCR Comparison</h3>
+        <button class="btn btn-ghost btn-icon" id="closeDocModal"><i data-lucide="x" width="18" height="18"></i></button>
+      </div>
+      <div class="modal-body" id="docReviewBody"></div>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script>
+    let docRows = [];
+    const docPagination = { limit: 25, offset: 0, total: 0 };
+    document.addEventListener('DOMContentLoaded', () => {
+      LV.renderShell({ role: 'admin', activeKey: 'documents', title: 'Document Verification & OCR', subtitle: 'Inspect private borrower files, OCR comparison flags & verify KYC' });
+      const resetAndLoad = () => { docPagination.offset = 0; loadDocs(); };
+      document.getElementById('docSearch').addEventListener('input', LV.debounce(resetAndLoad, 300));
+      document.getElementById('docStatusFilter').addEventListener('change', resetAndLoad);
+      document.getElementById('closeDocModal').addEventListener('click', () => document.getElementById('docReviewModal').classList.remove('open'));
+      loadDocs();
+    });
+
+    async function loadDocs() {
+      const search = document.getElementById('docSearch').value.trim();
+      const status = document.getElementById('docStatusFilter').value;
+      try {
+        const qs = new URLSearchParams({
+          search,
+          status,
+          limit: String(docPagination.limit),
+          offset: String(docPagination.offset),
+        });
+        const data = await LV.request(`/documents?${qs.toString()}`);
+        docRows = data.rows || [];
+        docPagination.total = Number(data.total ?? docRows.length);
+        if (docPagination.offset > 0 && docRows.length === 0 && docPagination.total > 0) {
+          docPagination.offset = Math.max(0, Math.floor((docPagination.total - 1) / docPagination.limit) * docPagination.limit);
+          return loadDocs();
+        }
+        const tbody = document.getElementById('docsTableBody');
+        tbody.innerHTML = docRows.length ? docRows.map((d) => {
+          const mismatches = Array.isArray(d.mismatched_fields) ? d.mismatched_fields : JSON.parse(d.mismatched_fields || '[]');
+          const extracted = typeof d.extracted_data === 'object' && d.extracted_data ? d.extracted_data : JSON.parse(d.extracted_data || '{}');
+          const flags = [];
+          if (d.is_duplicate) flags.push('<span class="badge badge-danger">Duplicate File</span>');
+          if (d.is_expired) flags.push('<span class="badge badge-danger">Expired</span>');
+          if (mismatches.length) flags.push(`<span class="badge badge-warning">${mismatches.length} Mismatch(es)</span>`);
+          if (extracted.face_match?.status) {
+            const fm = extracted.face_match;
+            const fmCls = fm.status === 'Matched' ? 'badge-success' : (fm.status === 'Mismatch' ? 'badge-danger' : 'badge-warning');
+            flags.push(`<span class="badge ${fmCls}">Face: ${LV.escapeHtml(fm.status)}${fm.similarity_score !== null && fm.similarity_score !== undefined ? ` (${fm.similarity_score}%)` : ''}</span>`);
+          }
+          if (!flags.length) flags.push('<span class="badge badge-success">No Auto Flags</span>');
+
+          return `
+            <tr>
+              <td><div class="text-strong">${LV.escapeHtml(d.original_filename)}</div><div class="text-muted" style="font-size:12px;">${Math.round(d.file_size / 1024)} KB • ${LV.formatDate(d.created_at)}</div></td>
+              <td><div>${LV.escapeHtml(d.borrower_name)}</div><div class="text-muted" style="font-size:12px;">ID: ${LV.escapeHtml(d.id_number)}</div></td>
+              <td style="text-transform:capitalize;">${LV.escapeHtml(d.document_type.replace(/_/g, ' '))}</td>
+              <td><div class="flex gap-2" style="flex-wrap:wrap;">${flags.join('')}</div></td>
+              <td>${LV.badge(d.verification_status)}</td>
+              <td><button class="btn btn-primary btn-sm" onclick="openDocReview(${d.id})">Inspect &amp; Verify</button></td>
+            </tr>
+          `;
+        }).join('') : '<tr><td colspan="6" style="text-align:center;padding:28px;" class="text-muted">No documents found.</td></tr>';
+
+        LV.renderPagination('documentsPagination', {
+          total: docPagination.total,
+          limit: docPagination.limit,
+          offset: docPagination.offset,
+          noun: 'documents',
+          onPageChange: (nextOffset) => { docPagination.offset = nextOffset; loadDocs(); },
+          onLimitChange: (nextLimit) => { docPagination.limit = nextLimit; docPagination.offset = 0; loadDocs(); },
+        });
+      } catch (err) { LV.toast(err.message, 'error'); }
+    }
+
+    function openDocReview(id) {
+      const d = docRows.find((r) => r.id === id);
+      if (!d) return;
+      const mismatches = Array.isArray(d.mismatched_fields) ? d.mismatched_fields : JSON.parse(d.mismatched_fields || '[]');
+      const missing = Array.isArray(d.missing_fields) ? d.missing_fields : JSON.parse(d.missing_fields || '[]');
+      const extracted = typeof d.extracted_data === 'object' && d.extracted_data ? d.extracted_data : JSON.parse(d.extracted_data || '{}');
+      const matched = Array.isArray(extracted.matched_fields) ? extracted.matched_fields : [];
+      const fileUrl = `/api/documents/${d.id}/file?token=${encodeURIComponent(LV.getToken())}`;
+
+      const previewHtml = d.mime_type.startsWith('image/')
+        ? `<img src="${fileUrl}" alt="Document Preview" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid var(--border);" />`
+        : `<iframe src="${fileUrl}" style="width:100%;height:360px;border:1px solid var(--border);border-radius:8px;"></iframe>`;
+
+      const rawOcr = extracted.ocr_confidence !== null && extracted.ocr_confidence !== undefined ? Number(extracted.ocr_confidence) : null;
+      let matchScore = extracted.match_confidence !== null && extracted.match_confidence !== undefined ? Number(extracted.match_confidence) : null;
+      if (matchScore === null && rawOcr !== null) {
+        if (matched.length === 0 && mismatches.length === 0) {
+          matchScore = Math.min(55, Math.round(rawOcr * 0.55));
+        } else {
+          const base = matched.length > 0 ? 100 : 40;
+          let s = base - (mismatches.length * 35) - (missing.length * 15) - (d.is_expired ? 40 : 0);
+          if (mismatches.length > 0 || d.is_expired) s = Math.min(s, 45);
+          matchScore = Math.max(0, Math.min(100, Math.round((s * Math.max(rawOcr, 20)) / 100)));
+        }
+      }
+      const matchBadgeCls = matchScore === null ? 'badge-neutral' : (matchScore >= 75 ? 'badge-success' : (matchScore >= 40 ? 'badge-warning' : 'badge-danger'));
+
+      const extractedTags = [];
+      if (rawOcr !== null) extractedTags.push(`OCR Readability: ${rawOcr}%`);
+      if (extracted.aadhaar_match) extractedTags.push(`Aadhaar: ${extracted.aadhaar_match}`);
+      if (extracted.pan_match) extractedTags.push(`PAN: ${extracted.pan_match}`);
+      if (extracted.passport_match) extractedTags.push(`Passport: ${extracted.passport_match}`);
+      if (extracted.vehicle_reg_match) extractedTags.push(`Vehicle: ${extracted.vehicle_reg_match}`);
+      if (extracted.ifsc_match) extractedTags.push(`IFSC: ${extracted.ifsc_match}`);
+      if (extracted.gold_purity_match) extractedTags.push(`Gold: ${extracted.gold_purity_match}`);
+      if (extracted.gold_weight_match) extractedTags.push(`Weight: ${extracted.gold_weight_match}`);
+      if (extracted.expiry_date) extractedTags.push(`Expiry: ${extracted.expiry_date}`);
+
+      document.getElementById('docReviewBody').innerHTML = `
+        <div class="grid-2 mb-4">
+          <div>
+            <h4 style="font-size:14px;margin-bottom:8px;">Document Preview</h4>
+            ${previewHtml}
+            <div class="mt-2 flex gap-2" style="flex-wrap:wrap;">
+              <button type="button" id="rescanOcrBtn" class="btn btn-outline btn-sm">Re-Run OCR Scan</button>
+              ${d.document_type === 'identity_proof' ? `<button type="button" id="runDocFaceMatchBtn" class="btn btn-primary btn-sm">Compare Face vs Selfie</button>` : ''}
+            </div>
+          </div>
+          <div>
+            <h4 style="font-size:14px;margin-bottom:8px;">OCR Extraction &amp; Borrower Comparison</h4>
+            <div class="card mb-3" style="padding:12px;background:var(--surface-alt);font-size:12.5px;">
+              <div><strong>Borrower:</strong> ${LV.escapeHtml(d.borrower_name)}</div>
+              <div><strong>Registered ID:</strong> ${LV.escapeHtml(d.id_type.toUpperCase())} — ${LV.escapeHtml(d.id_number)}</div>
+              <div><strong>Registered Mobile:</strong> ${LV.escapeHtml(d.borrower_mobile)}</div>
+            </div>
+            <div class="flex gap-2 mb-3" style="flex-wrap:wrap;">
+              ${matchScore !== null ? `<span class="badge ${matchBadgeCls}">Profile Match: ${matchScore}%</span>` : ''}
+              ${extracted.face_match?.status ? `<span class="badge ${extracted.face_match.status === 'Matched' ? 'badge-success' : (extracted.face_match.status === 'Mismatch' ? 'badge-danger' : 'badge-warning')}">Biometric Face Match: ${LV.escapeHtml(extracted.face_match.status)}${extracted.face_match.similarity_score !== null && extracted.face_match.similarity_score !== undefined ? ` (${extracted.face_match.similarity_score}%)` : ''}</span>` : ''}
+              ${extractedTags.map((t) => `<span class="badge badge-neutral">${LV.escapeHtml(t)}</span>`).join('')}
+            </div>
+            ${extracted.face_match?.reason ? `<div class="card mb-3" style="padding:10px 12px;background:var(--surface-alt);font-size:12.5px;"><strong>Biometric Result:</strong> ${LV.escapeHtml(extracted.face_match.reason)}</div>` : ''}
+            ${matched.length ? `<div class="mb-3"><strong class="text-success">Matched Fields:</strong><ul style="margin:4px 0 0 18px;font-size:12.5px;">${matched.map((m) => `<li>${LV.escapeHtml(m)}</li>`).join('')}</ul></div>` : ''}
+            ${mismatches.length ? `<div class="mb-3"><strong class="text-danger">Mismatched Fields:</strong><ul style="margin:4px 0 0 18px;font-size:12.5px;">${mismatches.map((m) => `<li>${LV.escapeHtml(m)}</li>`).join('')}</ul></div>` : ''}
+            ${missing.length ? `<div class="mb-3"><strong class="text-warning">Missing / Unclear Info:</strong><ul style="margin:4px 0 0 18px;font-size:12.5px;">${missing.map((m) => `<li>${LV.escapeHtml(m)}</li>`).join('')}</ul></div>` : ''}
+            <div class="form-group">
+              <label class="form-label">Extracted OCR Text</label>
+              <textarea class="form-textarea" rows="5" readonly>${LV.escapeHtml(d.ocr_text || 'No text extracted')}</textarea>
+            </div>
+          </div>
+        </div>
+        <form id="docVerifyForm" class="card" style="padding:14px;">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Verification Decision</label>
+              <select name="verification_status" class="form-select">
+                <option value="Verified" ${d.verification_status === 'Verified' ? 'selected' : ''}>Verified</option>
+                <option value="Needs Review" ${d.verification_status === 'Needs Review' ? 'selected' : ''}>Needs Review</option>
+                <option value="Rejected" ${d.verification_status === 'Rejected' ? 'selected' : ''}>Rejected</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Verification Notes</label>
+              <input type="text" name="verification_notes" class="form-control" value="${LV.escapeHtml(d.verification_notes || '')}" placeholder="Lender inspection remarks..." />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary mt-3">Save Verification</button>
+        </form>
+      `;
+
+      document.getElementById('rescanOcrBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('rescanOcrBtn');
+        btn.disabled = true;
+        btn.textContent = 'Scanning...';
+        try {
+          const res = await LV.request(`/documents/${d.id}/rescan`, { method: 'POST' });
+          LV.toast(res.message, 'success');
+          await loadDocs();
+          openDocReview(d.id);
+        } catch (err) {
+          LV.toast(err.message, 'error');
+          btn.disabled = false;
+          btn.textContent = 'Re-Run OCR Scan';
+        }
+      });
+
+      document.getElementById('runDocFaceMatchBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('runDocFaceMatchBtn');
+        btn.disabled = true;
+        btn.textContent = 'Matching...';
+        try {
+          const res = await LV.request(`/borrowers/${d.borrower_id}/face-match`, {
+            method: 'POST',
+            body: JSON.stringify({ document_id: d.id }),
+          });
+          LV.toast(res.message, res.face_match?.matched ? 'success' : 'warning');
+          await loadDocs();
+          openDocReview(d.id);
+        } catch (err) {
+          LV.toast(err.message, 'error');
+          btn.disabled = false;
+          btn.textContent = 'Compare Face vs Selfie';
+        }
+      });
+
+      document.getElementById('docVerifyForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          const res = await LV.request(`/documents/${d.id}/verify`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              verification_status: f.verification_status.value,
+              verification_notes: f.verification_notes.value,
+            }),
+          });
+          LV.toast(res.message, 'success');
+          document.getElementById('docReviewModal').classList.remove('open');
+          loadDocs();
+        } catch (err) { LV.toast(err.message, 'error'); }
+      });
+
+      document.getElementById('docReviewModal').classList.add('open');
+    }
+  </script>
+</body>
+</html>

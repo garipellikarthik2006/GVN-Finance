@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Financial Reports – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Financial Reports &amp; Exports</div>
+              <div class="card-subtitle">Filter across date ranges, borrowers, and statuses — export to PDF or CSV</div>
+            </div>
+            <div class="flex gap-2">
+              <a href="/admin/audit-logs.html" class="btn btn-outline btn-sm"><i data-lucide="scroll-text" width="15" height="15"></i> Audit Logs</a>
+              <button id="exportCsvBtn" class="btn btn-outline btn-sm"><i data-lucide="file-spreadsheet" width="15" height="15"></i> Export CSV</button>
+              <button id="exportPdfBtn" class="btn btn-primary btn-sm"><i data-lucide="file-down" width="15" height="15"></i> Export PDF</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="form-grid">
+              <div class="form-group">
+                <label class="form-label">Report Type</label>
+                <select id="reportTypeSelect" class="form-select">
+                  <option value="borrower-loans">Borrower-wise Loan Report</option>
+                  <option value="disbursements">Total Disbursement Report</option>
+                  <option value="interest-collection">Monthly Interest Collection</option>
+                  <option value="principal-repayment">Principal Repayment Report</option>
+                  <option value="outstanding-balance">Outstanding Balance Report</option>
+                  <option value="overdue-payments">Overdue Payment Report</option>
+                  <option value="collateral">Collateral Report</option>
+                  <option value="transactions">Transaction Report</option>
+                  <option value="monthly-summary">Monthly Financial Summary</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Borrower (Optional)</label>
+                <select id="reportBorrowerSelect" class="form-select">
+                  <option value="">All Borrowers</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">From Date</label>
+                <input type="date" id="reportFromDate" class="form-control" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">To Date</label>
+                <input type="date" id="reportToDate" class="form-control" />
+              </div>
+            </div>
+            <button id="generateReportBtn" class="btn btn-navy mt-3">Generate Report</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title" id="reportTitle">Report Results</div>
+            <span class="badge badge-neutral" id="reportCountBadge">0 rows</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead id="reportThead"></thead>
+              <tbody id="reportTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      LV.renderShell({ role: 'admin', activeKey: 'reports', title: 'Reports & Analytics', subtitle: 'Comprehensive lending, collection, collateral & overdue reports' });
+      document.getElementById('generateReportBtn').addEventListener('click', loadReport);
+      document.getElementById('reportTypeSelect').addEventListener('change', loadReport);
+      document.getElementById('reportBorrowerSelect').addEventListener('change', loadReport);
+      document.getElementById('exportCsvBtn').addEventListener('click', () => exportReport('csv'));
+      document.getElementById('exportPdfBtn').addEventListener('click', () => exportReport('pdf'));
+      await loadBorrowerOptions();
+      loadReport();
+    });
+
+    async function loadBorrowerOptions() {
+      try {
+        const res = await LV.request('/borrowers?limit=200&sort_by=full_name&sort_dir=ASC');
+        const sel = document.getElementById('reportBorrowerSelect');
+        (res.rows || []).forEach((b) => {
+          const opt = document.createElement('option');
+          opt.value = b.id;
+          opt.textContent = `${b.full_name} (${b.borrower_code})`;
+          sel.appendChild(opt);
+        });
+      } catch { /* ignore */ }
+    }
+
+    function buildQuery() {
+      const type = document.getElementById('reportTypeSelect').value;
+      const borrowerId = document.getElementById('reportBorrowerSelect').value;
+      const from = document.getElementById('reportFromDate').value;
+      const to = document.getElementById('reportToDate').value;
+      const qs = new URLSearchParams();
+      if (borrowerId) qs.set('borrower_id', borrowerId);
+      if (from) qs.set('from_date', from);
+      if (to) qs.set('to_date', to);
+      return { type, qs };
+    }
+
+    async function loadReport() {
+      const { type, qs } = buildQuery();
+      try {
+        const data = await LV.request(`/reports/${type}?${qs.toString()}`);
+        document.getElementById('reportTitle').textContent = data.title;
+        document.getElementById('reportCountBadge').textContent = `${data.rows.length} record(s)`;
+        const thead = document.getElementById('reportThead');
+        const tbody = document.getElementById('reportTbody');
+        thead.innerHTML = `<tr>${data.columns.map((c) => `<th>${LV.escapeHtml(c.replace(/_/g, ' '))}</th>`).join('')}</tr>`;
+        tbody.innerHTML = data.rows.length
+          ? data.rows.map((r) => `<tr>${data.columns.map((c) => `<td>${LV.escapeHtml(r[c] ?? '—')}</td>`).join('')}</tr>`).join('')
+          : `<tr><td colspan="${data.columns.length}" style="text-align:center;padding:28px;" class="text-muted">No records match the selected filters.</td></tr>`;
+      } catch (err) { LV.toast(err.message, 'error'); }
+    }
+
+    async function exportReport(fmt) {
+      const { type, qs } = buildQuery();
+      qs.set('format', fmt);
+      try {
+        await LV.downloadAuthenticatedFile(`/reports/${type}?${qs.toString()}`, `GVN-Finance-${type}.${fmt}`);
+      } catch (err) { LV.toast(err.message, 'error'); }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lender Dashboard – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+
+      <main class="main-content">
+        <!-- Smart Repayment Daily Digest Banner -->
+        <section class="reminder-hero mb-4">
+          <div>
+            <h3>Smart Repayment Reminder System</h3>
+            <p id="reminderHeroText">Scanning today's repayment schedules (Asia/Kolkata)...</p>
+          </div>
+          <div class="flex gap-2" style="flex-wrap:wrap;">
+            <button id="runReminderScanBtn" class="btn btn-primary btn-sm">
+              <i data-lucide="refresh-cw" width="15" height="15"></i> Run Reminder Check
+            </button>
+            <a href="/admin/calendar.html" class="btn btn-outline btn-sm" style="background:rgba(255,255,255,0.1);color:#fff;border-color:rgba(255,255,255,0.22);">
+              Open Calendar
+            </a>
+          </div>
+        </section>
+
+        <!-- 8 Live KPI Cards -->
+        <section class="kpi-grid mb-4" id="adminKpiGrid">
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+        </section>
+
+        <!-- Smart Repayment Reminder Buckets -->
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Repayment Watchlist — Who Needs to Pay, How Much &amp; When</div>
+              <div class="card-subtitle">Automated buckets in Asia/Kolkata timezone with instant Call &amp; Collect actions</div>
+            </div>
+            <a href="/admin/payments.html" class="btn btn-outline btn-sm">Record Payment</a>
+          </div>
+          <div class="card-body">
+            <div class="tabs-bar mb-3" id="reminderTabs"></div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Borrower &amp; Phone</th>
+                    <th>Loan ID</th>
+                    <th>Payment Type</th>
+                    <th>Amount Due</th>
+                    <th>Due Date</th>
+                    <th>Status</th>
+                    <th>Remaining Balance</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="reminderTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Charts Row -->
+        <section class="grid-asym mb-4">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Monthly Disbursement, Principal &amp; Interest Collection</div>
+                <div class="card-subtitle">6-month portfolio cashflow from MySQL ledger</div>
+              </div>
+            </div>
+            <div class="card-body"><div class="chart-box"><canvas id="cashflowChart"></canvas></div></div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Outstanding Loan Distribution</div>
+                <div class="card-subtitle">By current loan status</div>
+              </div>
+            </div>
+            <div class="card-body"><div class="chart-box"><canvas id="distributionChart"></canvas></div></div>
+          </div>
+        </section>
+
+        <section class="grid-2 mb-4">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Borrower Repayment Performance</div>
+                <div class="card-subtitle">Paid vs Pending vs Overdue installments</div>
+              </div>
+            </div>
+            <div class="card-body"><div class="chart-box"><canvas id="performanceChart"></canvas></div></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">Recent Borrower &amp; System Activity</div>
+              <a href="/admin/audit-logs.html" class="btn btn-ghost btn-sm">View Audit Logs</a>
+            </div>
+            <div class="card-body" id="recentActivityList" style="max-height:310px;overflow-y:auto;"></div>
+          </div>
+        </section>
+
+        <!-- Recent Applications & Transactions -->
+        <section class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">Recent Loan Applications</div>
+              <a href="/admin/applications.html" class="btn btn-ghost btn-sm">View All</a>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead><tr><th>App ID</th><th>Borrower</th><th>Requested</th><th>Collateral</th><th>Status</th></tr></thead>
+                <tbody id="recentAppsList"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">Recent Transactions</div>
+              <a href="/admin/payments.html" class="btn btn-ghost btn-sm">Ledger</a>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead><tr><th>TXN ID</th><th>Borrower</th><th>Type</th><th>Amount</th><th>Date</th></tr></thead>
+                <tbody id="recentTxList"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/dashboard.js"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => LVDashboard.initAdminDashboard());</script>
+</body>
+</html>

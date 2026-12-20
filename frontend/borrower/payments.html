@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Payment History – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div id="borrowerPayOnlineWidget"></div>
+        <div class="card">
+          <div class="table-toolbar">
+            <div class="search-input-wrap">
+              <i data-lucide="search" width="16" height="16" class="search-input-icon"></i>
+              <input type="text" id="txSearchInput" class="form-control" placeholder="Search TXN code, loan ID, reference..." />
+            </div>
+            <select id="txTypeFilter" class="form-select" style="width:200px;">
+              <option value="">All Transactions</option>
+              <option value="interest_received">Interest Payment</option>
+              <option value="principal_repayment">Principal Repayment</option>
+              <option value="partial_payment">Partial Payment</option>
+              <option value="full_settlement">Full Settlement</option>
+              <option value="loan_disbursement">Disbursement</option>
+              <option value="reversal">Reversal</option>
+            </select>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>TXN ID</th>
+                  <th>Loan ID</th>
+                  <th>Type</th>
+                  <th>Amount</th>
+                  <th>Principal / Interest</th>
+                  <th>Method</th>
+                  <th>Date</th>
+                  <th>Receipt</th>
+                </tr>
+              </thead>
+              <tbody id="transactionsTableBody"></tbody>
+            </table>
+          </div>
+          <div class="table-footer" id="transactionsPagination"></div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/onlinePayments.js"></script>
+  <script src="/assets/js/payments.js"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => { LVPayments.init('borrower'); LVOnlinePay.renderBorrowerPayOnlineWidget('borrowerPayOnlineWidget', { onSuccess: () => LVPayments.loadTransactions('borrower') }); });</script>
+</body>
+</html>

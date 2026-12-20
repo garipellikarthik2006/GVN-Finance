@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Audit Logs – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <!-- Summary KPI Strip -->
+        <section class="kpi-grid mb-4" id="auditSummaryGrid">
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+        </section>
+
+        <!-- Filters & Export Card -->
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">System &amp; User Audit Trail</div>
+              <div class="card-subtitle">Inspect recorded admin, borrower, and automated system actions across the platform</div>
+            </div>
+            <div class="flex gap-2" style="flex-wrap:wrap;">
+              <button id="refreshAuditBtn" class="btn btn-outline btn-sm">
+                <i data-lucide="refresh-cw" width="15" height="15"></i> Refresh
+              </button>
+              <button id="exportAuditCsvBtn" class="btn btn-primary btn-sm">
+                <i data-lucide="file-spreadsheet" width="15" height="15"></i> Export CSV
+              </button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="form-grid-3">
+              <div class="form-group">
+                <label class="form-label">Search Trail</label>
+                <div class="search-input-wrap" style="max-width:none;">
+                  <i data-lucide="search" width="16" height="16" class="search-input-icon"></i>
+                  <input type="text" id="auditSearchInput" class="form-control" placeholder="Actor name, action, entity ID, IP or details..." />
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Actor Role</label>
+                <select id="auditRoleFilter" class="form-select">
+                  <option value="">All Roles</option>
+                  <option value="admin">Admin (Lender)</option>
+                  <option value="borrower">Borrower</option>
+                  <option value="system">System</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Entity Type</label>
+                <select id="auditEntityFilter" class="form-select">
+                  <option value="">All Entities</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Action</label>
+                <select id="auditActionFilter" class="form-select">
+                  <option value="">All Actions</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">From Date</label>
+                <input type="date" id="auditFromDate" class="form-control" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">To Date</label>
+                <input type="date" id="auditToDate" class="form-control" />
+              </div>
+            </div>
+            <div class="flex justify-between items-center mt-3" style="flex-wrap:wrap;gap:10px;">
+              <div class="flex gap-2">
+                <button id="applyAuditFiltersBtn" class="btn btn-navy btn-sm">Apply Filters</button>
+                <button id="resetAuditFiltersBtn" class="btn btn-ghost btn-sm">Reset</button>
+              </div>
+              <div class="flex items-center gap-2">
+                <label class="form-label" style="margin:0;font-size:12px;">Rows per page</label>
+                <select id="auditLimitSelect" class="form-select" style="width:90px;padding:6px 10px;">
+                  <option value="25">25</option>
+                  <option value="50" selected>50</option>
+                  <option value="100">100</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Audit Logs Table -->
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title">Recorded Audit Events</div>
+            <span class="badge badge-neutral" id="auditTotalBadge">0 events</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Actor</th>
+                  <th>Action</th>
+                  <th>Entity</th>
+                  <th>Details</th>
+                  <th>IP Address</th>
+                  <th>Inspect</th>
+                </tr>
+              </thead>
+              <tbody id="auditTableBody">
+                <tr>
+                  <td colspan="7" style="text-align:center;padding:28px;" class="text-muted">Loading audit logs...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="table-footer">
+            <div id="auditPageInfo">Showing 0 of 0 events</div>
+            <div class="pagination">
+              <button id="auditPrevBtn" class="btn btn-outline btn-sm" disabled>Previous</button>
+              <button id="auditNextBtn" class="btn btn-outline btn-sm" disabled>Next</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Audit Log Detail Modal -->
+  <div class="modal-backdrop" id="auditDetailModal">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="auditModalTitle" style="margin:0;">Audit Event Details</h3>
+          <div id="auditModalSub" class="text-muted" style="font-size:12px;margin-top:2px;"></div>
+        </div>
+        <button class="btn btn-ghost btn-icon" id="closeAuditModal" aria-label="Close">
+          <i data-lucide="x" width="18" height="18"></i>
+        </button>
+      </div>
+      <div class="modal-body" id="auditDetailBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" id="closeAuditModalFooter">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script>
+    const AuditState = {
+      rows: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+      facetsLoaded: false,
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+      LV.renderShell({
+        role: 'admin',
+        activeKey: 'audit-logs',
+        title: 'Audit Logs',
+        subtitle: 'Immutable trail of admin, borrower & system actions',
+      });
+
+      const reloadFromStart = () => {
+        AuditState.offset = 0;
+        loadAuditLogs();
+      };
+
+      document.getElementById('auditSearchInput').addEventListener('input', LV.debounce(reloadFromStart, 300));
+      document.getElementById('auditRoleFilter').addEventListener('change', reloadFromStart);
+      document.getElementById('auditEntityFilter').addEventListener('change', reloadFromStart);
+      document.getElementById('auditActionFilter').addEventListener('change', reloadFromStart);
+      document.getElementById('auditFromDate').addEventListener('change', reloadFromStart);
+      document.getElementById('auditToDate').addEventListener('change', reloadFromStart);
+      document.getElementById('applyAuditFiltersBtn').addEventListener('click', reloadFromStart);
+      document.getElementById('refreshAuditBtn').addEventListener('click', loadAuditLogs);
+      document.getElementById('exportAuditCsvBtn').addEventListener('click', exportAuditCsv);
+
+      document.getElementById('auditLimitSelect').addEventListener('change', (e) => {
+        AuditState.limit = Number(e.target.value) || 50;
+        AuditState.offset = 0;
+        loadAuditLogs();
+      });
+
+      document.getElementById('resetAuditFiltersBtn').addEventListener('click', () => {
+        document.getElementById('auditSearchInput').value = '';
+        document.getElementById('auditRoleFilter').value = '';
+        document.getElementById('auditEntityFilter').value = '';
+        document.getElementById('auditActionFilter').value = '';
+        document.getElementById('auditFromDate').value = '';
+        document.getElementById('auditToDate').value = '';
+        AuditState.offset = 0;
+        loadAuditLogs();
+      });
+
+      document.getElementById('auditPrevBtn').addEventListener('click', () => {
+        AuditState.offset = Math.max(0, AuditState.offset - AuditState.limit);
+        loadAuditLogs();
+      });
+
+      document.getElementById('auditNextBtn').addEventListener('click', () => {
+        if (AuditState.offset + AuditState.limit < AuditState.total) {
+          AuditState.offset += AuditState.limit;
+          loadAuditLogs();
+        }
+      });
+
+      const closeModal = () => document.getElementById('auditDetailModal').classList.remove('open');
+      document.getElementById('closeAuditModal').addEventListener('click', closeModal);
+      document.getElementById('closeAuditModalFooter').addEventListener('click', closeModal);
+      document.getElementById('auditDetailModal').addEventListener('click', (e) => {
+        if (e.target.id === 'auditDetailModal') closeModal();
+      });
+
+      loadAuditLogs();
+    });
+
+    function buildAuditQuery(includePaging = true) {
+      const qs = new URLSearchParams();
+      const search = document.getElementById('auditSearchInput').value.trim();
+      const role = document.getElementById('auditRoleFilter').value;
+      const entity = document.getElementById('auditEntityFilter').value;
+      const action = document.getElementById('auditActionFilter').value;
+      const from = document.getElementById('auditFromDate').value;
+      const to = document.getElementById('auditToDate').value;
+
+      if (search) qs.set('search', search);
+      if (role) qs.set('actor_role', role);
+      if (entity) qs.set('entity_type', entity);
+      if (action) qs.set('action', action);
+      if (from) qs.set('from_date', from);
+      if (to) qs.set('to_date', to);
+
+      if (includePaging) {
+        qs.set('limit', String(AuditState.limit));
+        qs.set('offset', String(AuditState.offset));
+      }
+      return qs;
+    }
+
+    async function loadAuditLogs() {
+      const qs = buildAuditQuery(true);
+      try {
+        const data = await LV.request(`/reports/audit-logs?${qs.toString()}`);
+        AuditState.rows = data.rows || [];
+        AuditState.total = Number(data.total ?? AuditState.rows.length);
+
+        renderSummary(data.summary);
+        populateFacets(data.filters);
+        renderTable(AuditState.rows);
+        renderPagination();
+      } catch (err) {
+        LV.toast(err.message, 'error');
+      }
+    }
+
+    function renderSummary(summary) {
+      const s = summary || {
+        total_events: AuditState.total,
+        admin_events: 0,
+        borrower_events: 0,
+        system_events: 0,
+      };
+      const cards = [
+        { label: 'Total Audit Events', value: s.total_events, icon: 'scroll-text', cls: 'kpi-icon-navy', foot: 'All recorded trails' },
+        { label: 'Admin Actions', value: s.admin_events, icon: 'shield-check', cls: 'kpi-icon-blue', foot: 'Lender & underwriting events' },
+        { label: 'Borrower Actions', value: s.borrower_events, icon: 'users', cls: 'kpi-icon-green', foot: 'Portal & KYC activity' },
+        { label: 'System Events', value: s.system_events, icon: 'cpu', cls: 'kpi-icon-amber', foot: 'Automated jobs & seeds' },
+      ];
+      const grid = document.getElementById('auditSummaryGrid');
+      grid.innerHTML = cards.map((c) => `
+        <div class="card card-hover kpi-card">
+          <div>
+            <div class="kpi-label">${c.label}</div>
+            <div class="kpi-value">${c.value}</div>
+            <div class="kpi-foot">${c.foot}</div>
+          </div>
+          <div class="kpi-icon ${c.cls}"><i data-lucide="${c.icon}" width="20" height="20"></i></div>
+        </div>
+      `).join('');
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    function populateFacets(filters) {
+      if (!filters || AuditState.facetsLoaded) return;
+      const entitySel = document.getElementById('auditEntityFilter');
+      const actionSel = document.getElementById('auditActionFilter');
+      const currentEntity = entitySel.value;
+      const currentAction = actionSel.value;
+
+      (filters.entity_types || []).forEach((et) => {
+        const opt = document.createElement('option');
+        opt.value = et;
+        opt.textContent = et.replace(/_/g, ' ');
+        entitySel.appendChild(opt);
+      });
+      (filters.actions || []).forEach((act) => {
+        const opt = document.createElement('option');
+        opt.value = act;
+        opt.textContent = act.replace(/_/g, ' ');
+        actionSel.appendChild(opt);
+      });
+
+      entitySel.value = currentEntity;
+      actionSel.value = currentAction;
+      AuditState.facetsLoaded = true;
+    }
+
+    function roleBadge(role) {
+      if (role === 'admin') return '<span class="badge badge-primary">Admin</span>';
+      if (role === 'borrower') return '<span class="badge badge-success">Borrower</span>';
+      return '<span class="badge badge-neutral">System</span>';
+    }
+
+    function actionBadge(action) {
+      const upper = String(action || '').toUpperCase();
+      let cls = 'badge-neutral';
+      if (upper.includes('REVERSE') || upper.includes('REJECT') || upper.includes('RESET')) cls = 'badge-danger';
+      else if (upper.includes('APPROVE') || upper.includes('VERIFY') || upper.includes('ACTIVATE') || upper.includes('RECORD_PAYMENT') || upper.includes('AUTHORIZE')) cls = 'badge-success';
+      else if (upper.includes('LOGIN') || upper.includes('REGISTER')) cls = 'badge-info';
+      else if (upper.includes('UPDATE') || upper.includes('INSPECT')) cls = 'badge-warning';
+      return `<span class="badge ${cls}">${LV.escapeHtml(String(action || '').replace(/_/g, ' '))}</span>`;
+    }
+
+    function parseDetails(raw) {
+      if (!raw) return null;
+      if (typeof raw === 'object') return raw;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return { raw: String(raw) };
+      }
+    }
+
+    function formatDetailsPreview(detailsObj) {
+      if (!detailsObj) return '<span class="text-muted">—</span>';
+      const entries = Object.entries(detailsObj);
+      if (!entries.length) return '<span class="text-muted">—</span>';
+      return entries.slice(0, 3).map(([k, v]) => {
+        const valStr = typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v);
+        return `<span class="badge badge-neutral" style="margin:2px 4px 2px 0;font-weight:500;">${LV.escapeHtml(k)}: ${LV.escapeHtml(valStr.slice(0, 36))}${valStr.length > 36 ? '…' : ''}</span>`;
+      }).join('');
+    }
+
+    function entityLink(entityType, entityId) {
+      const label = `${String(entityType || '—').replace(/_/g, ' ')}${entityId ? ` #${entityId}` : ''}`;
+      if (!entityId) return `<span class="text-muted">${LV.escapeHtml(label)}</span>`;
+      const routes = {
+        loan: `/admin/loans.html?loan=${entityId}`,
+        loan_application: `/admin/applications.html?id=${entityId}`,
+        borrower: '/admin/borrowers.html',
+        collateral: '/admin/collateral.html',
+        borrower_document: '/admin/documents.html',
+        transaction: '/admin/payments.html',
+      };
+      const href = routes[entityType];
+      if (!href) return `<span>${LV.escapeHtml(label)}</span>`;
+      return `<a href="${href}" class="text-strong" style="text-transform:capitalize;">${LV.escapeHtml(label)}</a>`;
+    }
+
+    function renderTable(rows) {
+      const tbody = document.getElementById('auditTableBody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:32px;" class="text-muted">No audit logs match the selected filters.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = rows.map((r) => {
+        const detailsObj = parseDetails(r.details);
+        const actorDisplay = r.actor_name
+          ? `<div class="text-strong">${LV.escapeHtml(r.actor_name)}</div><div class="text-muted" style="font-size:11.5px;">${LV.escapeHtml(r.actor_code || r.actor_email || `#${r.actor_id}`)}</div>`
+          : `<div class="text-muted" style="font-size:12px;">${r.actor_id ? `ID #${LV.escapeHtml(r.actor_id)}` : 'Automated'}</div>`;
+
+        return `
+          <tr>
+            <td>
+              <div class="text-strong" style="white-space:nowrap;">${LV.formatDateTime(r.created_at)}</div>
+              <div class="text-muted font-mono" style="font-size:11.5px;">Event #${LV.escapeHtml(r.id)}</div>
+            </td>
+            <td>
+              <div class="flex items-center gap-2" style="flex-wrap:wrap;">
+                ${roleBadge(r.actor_role)}
+              </div>
+              <div class="mt-2" style="margin-top:4px;">${actorDisplay}</div>
+            </td>
+            <td>
+              ${actionBadge(r.action)}
+              <div class="text-muted font-mono" style="font-size:11px;margin-top:4px;">${LV.escapeHtml(r.action)}</div>
+            </td>
+            <td style="text-transform:capitalize;">${entityLink(r.entity_type, r.entity_id)}</td>
+            <td style="max-width:290px;">${formatDetailsPreview(detailsObj)}</td>
+            <td class="font-mono" style="font-size:12px;">${LV.escapeHtml(r.ip_address || '—')}</td>
+            <td>
+              <button type="button" class="btn btn-outline btn-sm" onclick="openAuditDetail(${r.id})">View</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderPagination() {
+      const total = AuditState.total;
+      const start = total === 0 ? 0 : AuditState.offset + 1;
+      const end = Math.min(total, AuditState.offset + AuditState.rows.length);
+
+      document.getElementById('auditTotalBadge').textContent = `${total} event(s)`;
+      document.getElementById('auditPageInfo').textContent = `Showing ${start}–${end} of ${total} events`;
+      document.getElementById('auditPrevBtn').disabled = AuditState.offset <= 0;
+      document.getElementById('auditNextBtn').disabled = AuditState.offset + AuditState.limit >= total;
+    }
+
+    function openAuditDetail(id) {
+      const r = AuditState.rows.find((row) => row.id === id);
+      if (!r) return;
+      const detailsObj = parseDetails(r.details);
+
+      document.getElementById('auditModalTitle').textContent = `${String(r.action || '').replace(/_/g, ' ')}`;
+      document.getElementById('auditModalSub').textContent = `Event #${r.id} • ${LV.formatDateTime(r.created_at)}`;
+
+      document.getElementById('auditDetailBody').innerHTML = `
+        <div class="grid-2 mb-4">
+          <div class="card" style="padding:14px;background:var(--surface-alt);">
+            <div class="kpi-label" style="margin-bottom:8px;">Actor Information</div>
+            <div style="font-size:13px;display:grid;gap:6px;">
+              <div><strong>Role:</strong> ${roleBadge(r.actor_role)}</div>
+              <div><strong>Name:</strong> ${LV.escapeHtml(r.actor_name || (r.actor_role === 'system' ? 'System' : '—'))}</div>
+              <div><strong>Email:</strong> ${LV.escapeHtml(r.actor_email || '—')}</div>
+              <div><strong>Actor ID:</strong> <span class="font-mono">${LV.escapeHtml(r.actor_id ?? '—')}</span>${r.actor_code ? ` (${LV.escapeHtml(r.actor_code)})` : ''}</div>
+            </div>
+          </div>
+          <div class="card" style="padding:14px;background:var(--surface-alt);">
+            <div class="kpi-label" style="margin-bottom:8px;">Request &amp; Target Context</div>
+            <div style="font-size:13px;display:grid;gap:6px;">
+              <div><strong>Action Code:</strong> <span class="font-mono">${LV.escapeHtml(r.action)}</span></div>
+              <div><strong>Target Entity:</strong> ${entityLink(r.entity_type, r.entity_id)}</div>
+              <div><strong>IP Address:</strong> <span class="font-mono">${LV.escapeHtml(r.ip_address || '—')}</span></div>
+              <div><strong>Timestamp:</strong> ${LV.escapeHtml(LV.formatDateTime(r.created_at))}</div>
+            </div>
+          </div>
+        </div>
+        <div class="form-group mb-3">
+          <label class="form-label">User Agent</label>
+          <input type="text" class="form-control font-mono" style="font-size:12px;" readonly value="${LV.escapeHtml(r.user_agent || '—')}" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Event Details Payload (JSON)</label>
+          <pre class="card font-mono" style="padding:14px;background:var(--surface-alt);font-size:12.5px;overflow-x:auto;margin:0;white-space:pre-wrap;word-break:break-word;">${LV.escapeHtml(detailsObj ? JSON.stringify(detailsObj, null, 2) : 'No additional JSON payload recorded.')}</pre>
+        </div>
+      `;
+      document.getElementById('auditDetailModal').classList.add('open');
+    }
+
+    async function exportAuditCsv() {
+      const qs = buildAuditQuery(false);
+      qs.set('format', 'csv');
+      try {
+        await LV.downloadAuthenticatedFile(`/reports/audit-logs?${qs.toString()}`, 'GVN-Finance-audit-logs.csv');
+      } catch (err) {
+        LV.toast(err.message, 'error');
+      }
+    }
+  </script>
+</body>
+</html>

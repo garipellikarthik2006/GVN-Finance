@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Settings – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card" style="max-width:760px;">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Lender Profile &amp; Smart Reminder Timing</div>
+              <div class="card-subtitle">Configure automated Node Cron daily schedule (Asia/Kolkata) &amp; email preferences</div>
+            </div>
+          </div>
+          <div class="card-body">
+            <form id="lenderSettingsForm" class="form-grid">
+              <div class="form-group">
+                <label class="form-label">Owner Full Name</label>
+                <input type="text" name="full_name" class="form-control" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Business / Lending Name</label>
+                <input type="text" name="business_name" class="form-control" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Contact Phone</label>
+                <input type="tel" name="phone" class="form-control" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Default Monthly Interest Rate (%)</label>
+                <input type="number" name="default_interest_rate" class="form-control" step="0.1" min="0" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Daily Reminder Hour (0–23)</label>
+                <input type="number" name="reminder_hour" class="form-control" min="0" max="23" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Daily Reminder Minute (0–59)</label>
+                <input type="number" name="reminder_minute" class="form-control" min="0" max="59" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Timezone</label>
+                <input type="text" name="timezone" class="form-control" value="Asia/Kolkata" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Email Preferences</label>
+                <label class="flex items-center gap-2 mt-2" style="font-size:13px;">
+                  <input type="checkbox" name="email_reminders_enabled" /> Enable Email Alerts
+                </label>
+                <label class="flex items-center gap-2 mt-2" style="font-size:13px;">
+                  <input type="checkbox" name="daily_digest_enabled" /> Send Daily Morning Summary
+                </label>
+              </div>
+              <div class="form-full mt-2">
+                <button type="submit" class="btn btn-primary">Save Settings &amp; Reschedule Cron</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div class="card mt-4" style="max-width:760px;">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Razorpay &amp; Online Payment Gateway Status</div>
+              <div class="card-subtitle">Controls borrower UPI/NetBanking/Card repayments &amp; lender-to-borrower bank payouts</div>
+            </div>
+            <span class="badge badge-neutral" id="settingsGwBadge">Checking...</span>
+          </div>
+          <div class="card-body" id="settingsGwBody" style="font-size:13.5px;"></div>
+        </div>
+
+        <div class="card mt-4" style="max-width:760px;">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Email &amp; SMTP Delivery Status</div>
+              <div class="card-subtitle">Sends welcome emails, password resets, PDF payment receipts, loan approvals &amp; daily reminders</div>
+            </div>
+            <span class="badge badge-neutral" id="settingsEmailBadge">Checking...</span>
+          </div>
+          <div class="card-body" style="font-size:13.5px;">
+            <div id="settingsEmailBody">Checking SMTP configuration...</div>
+            <div class="flex gap-2 mt-3" style="flex-wrap:wrap;align-items:center;">
+              <input type="email" id="testEmailRecipient" class="form-control" style="max-width:290px;" placeholder="Recipient email (defaults to lender email)" />
+              <button type="button" id="sendTestEmailBtn" class="btn btn-primary btn-sm">
+                <i data-lucide="mail-check" width="15" height="15"></i> Send Test Email
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      LV.renderShell({ role: 'admin', activeKey: 'settings', title: 'Lender & Reminder Settings', subtitle: 'Manage owner profile, default terms & daily reminder schedule' });
+      const form = document.getElementById('lenderSettingsForm');
+      try {
+        const me = await LV.request('/auth/me');
+        const u = me.user;
+        form.full_name.value = u.full_name || '';
+        form.business_name.value = u.business_name || '';
+        form.phone.value = u.phone || '';
+        form.default_interest_rate.value = u.default_interest_rate ?? 2;
+        form.reminder_hour.value = u.reminder_hour ?? 8;
+        form.reminder_minute.value = u.reminder_minute ?? 0;
+        form.timezone.value = u.timezone || 'Asia/Kolkata';
+        form.email_reminders_enabled.checked = Boolean(u.email_reminders_enabled);
+        form.daily_digest_enabled.checked = Boolean(u.daily_digest_enabled);
+      } catch (err) { LV.toast(err.message, 'error'); }
+
+      try {
+        const gw = (await LV.request('/payments/gateway-status')).gateway;
+        const badge = document.getElementById('settingsGwBadge');
+        const body = document.getElementById('settingsGwBody');
+        badge.className = `badge ${gw.mode === 'razorpay' ? 'badge-success' : 'badge-primary'}`;
+        badge.textContent = gw.mode === 'razorpay' ? 'Razorpay Active' : 'Sandbox Gateway Active';
+        const xText = gw.razorpayx_payout_available
+          ? 'Enabled & Verified'
+          : (gw.razorpayx_payout_configured
+              ? 'Sandbox Payout Fallback Active (Razorpay Checkout is active; RazorpayX Payouts add-on is not enabled on this API key)'
+              : 'Not configured (set RAZORPAY_ACCOUNT_NUMBER in .env for live bank IMPS payouts)');
+        body.innerHTML = gw.mode === 'razorpay'
+          ? `<div><strong>Razorpay Checkout:</strong> Connected (${LV.escapeHtml(gw.key_id_preview)})</div><div class="mt-2"><strong>RazorpayX Bank Payouts:</strong> ${xText}</div>`
+          : `<div>GVN Finance is running with the built-in <strong>Sandbox Payment Gateway</strong> (supports UPI, NetBanking, Cards, AutoPay Mandates, and Instant Bank Payout simulation).</div><div class="text-muted mt-2">To connect live or test Razorpay Checkout, add your free Razorpay Test Keys to <code>.env</code>: <code>RAZORPAY_KEY_ID</code>, <code>RAZORPAY_KEY_SECRET</code>, and optional <code>RAZORPAY_ACCOUNT_NUMBER</code>, then restart the server.</div>`;
+      } catch { /* ignore */ }
+
+      try {
+        const em = (await LV.request('/auth/email-status')).email;
+        const emBadge = document.getElementById('settingsEmailBadge');
+        const emBody = document.getElementById('settingsEmailBody');
+        emBadge.className = `badge ${em.verified ? 'badge-success' : (em.configured ? 'badge-danger' : 'badge-warning')}`;
+        emBadge.textContent = em.verified ? 'SMTP Verified & Active' : (em.configured ? 'SMTP Error' : 'Dev Console Fallback');
+        emBody.innerHTML = em.verified
+          ? `<div><strong>SMTP Server:</strong> ${LV.escapeHtml(em.host)}:${LV.escapeHtml(em.port)} (${em.secure ? 'TLS/SSL' : 'STARTTLS'})</div><div class="mt-1"><strong>Sender Account:</strong> ${LV.escapeHtml(em.from)} (${LV.escapeHtml(em.user_masked)})</div>`
+          : `<div><strong>Status:</strong> ${LV.escapeHtml(em.error || 'SMTP not configured in .env')}</div><div class="text-muted mt-1">Configure <code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USER</code>, and <code>SMTP_PASS</code> in <code>.env</code> and restart the server.</div>`;
+      } catch { /* ignore */ }
+
+      document.getElementById('sendTestEmailBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('sendTestEmailBtn');
+        const toInput = document.getElementById('testEmailRecipient');
+        btn.disabled = true;
+        try {
+          const res = await LV.request('/auth/test-email', {
+            method: 'POST',
+            body: JSON.stringify({ to: toInput?.value?.trim() || undefined }),
+          });
+          LV.toast(res.message, 'success');
+        } catch (err) {
+          LV.toast(err.message, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          const res = await LV.request('/auth/settings', {
+            method: 'PUT',
+            body: JSON.stringify({
+              full_name: form.full_name.value,
+              business_name: form.business_name.value,
+              phone: form.phone.value,
+              default_interest_rate: Number(form.default_interest_rate.value),
+              reminder_hour: Number(form.reminder_hour.value),
+              reminder_minute: Number(form.reminder_minute.value),
+              timezone: form.timezone.value,
+              email_reminders_enabled: form.email_reminders_enabled.checked,
+              daily_digest_enabled: form.daily_digest_enabled.checked,
+            }),
+          });
+          LV.toast(res.message, 'success');
+        } catch (err) { LV.toast(err.message, 'error'); }
+      });
+    });
+  </script>
+</body>
+</html>

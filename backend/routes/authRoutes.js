@@ -1,0 +1,36 @@
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+const authController = require('../controllers/authController');
+const { protect } = require('../middleware/authMiddleware');
+const { requireRole } = require('../middleware/roleMiddleware');
+const { uploadFacePhoto } = require('../middleware/uploadMiddleware');
+
+const router = express.Router();
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many authentication attempts. Please try again later.' },
+});
+
+const optionalFaceUpload = (req, res, next) => {
+  if (req.is('multipart/form-data')) {
+    return uploadFacePhoto.single('face_photo')(req, res, next);
+  }
+  return next();
+};
+
+router.post('/register', authLimiter, optionalFaceUpload, authController.registerBorrower);
+router.post('/login/borrower', authLimiter, authController.loginBorrower);
+router.post('/login/lender', authLimiter, authController.loginLender);
+router.post('/forgot-password', authLimiter, authController.requestPasswordReset);
+router.post('/reset-password', authLimiter, authController.resetPassword);
+
+router.get('/me', protect, authController.getCurrentUser);
+router.put('/settings', protect, requireRole('admin'), authController.updateLenderSettings);
+router.get('/email-status', protect, requireRole('admin'), authController.getEmailStatusHandler);
+router.post('/test-email', protect, requireRole('admin'), authController.sendTestEmailHandler);
+
+module.exports = router;

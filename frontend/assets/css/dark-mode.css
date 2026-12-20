@@ -1,0 +1,52 @@
+html[data-theme="dark"] {
+  --bg: #050811;
+  --surface: #0C1222;
+  --surface-alt: #121B31;
+  --border: rgba(148, 163, 184, 0.12);
+  --border-strong: rgba(148, 163, 184, 0.24);
+  --text: #CBD5E1;
+  --text-strong: #F8FAFC;
+  --text-muted: #94A3B8;
+  --primary-soft: rgba(49, 92, 253, 0.22);
+  --success-bg: rgba(22, 163, 74, 0.16);
+  --warning-bg: rgba(245, 158, 11, 0.16);
+  --danger-bg: rgba(220, 38, 38, 0.16);
+  --info-bg: rgba(2, 132, 199, 0.16);
+  --shadow-xs: 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-sm: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 16px 36px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 28px 60px rgba(0, 0, 0, 0.65);
+}
+
+html[data-theme="dark"], html[data-theme="dark"] body {
+  background-image:
+    radial-gradient(55% 40% at 15% 0%, rgba(49, 92, 253, 0.11) 0%, transparent 70%),
+    radial-gradient(45% 35% at 90% 10%, rgba(14, 165, 233, 0.07) 0%, transparent 70%);
+}
+
+html[data-theme="dark"] .topbar {
+  background: rgba(12, 18, 34, 0.80);
+}
+
+html[data-theme="dark"] .kpi-icon {
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+html[data-theme="dark"] .badge-neutral {
+  background: #1E293B;
+  color: #CBD5E1;
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+html[data-theme="dark"] .skeleton {
+  background: linear-gradient(90deg, #131C31 25%, #1E293B 50%, #131C31 75%);
+  background-size: 200% 100%;
+}
+
+html[data-theme="dark"] .fc {
+  --fc-border-color: #1E293B;
+  --fc-page-bg-color: #0D1322;
+  --fc-neutral-bg-color: #131C31;
+  --fc-today-bg-color: rgba(49, 92, 253, 0.16);
+}

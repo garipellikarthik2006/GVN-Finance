@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Documents – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card mb-4">
+          <div class="card-header"><div class="card-title">Upload Supporting Document</div></div>
+          <div class="card-body">
+            <form id="borrowerUploadForm" class="form-grid-3">
+              <div class="form-group">
+                <label class="form-label">Document Type</label>
+                <select name="document_type" class="form-select" required>
+                  <option value="identity_proof">Identity Proof</option>
+                  <option value="address_proof">Address Proof</option>
+                  <option value="income_proof">Income Proof</option>
+                  <option value="gold_document">Gold Document</option>
+                  <option value="vehicle_rc">Vehicle RC / Insurance</option>
+                  <option value="property_document">Property Ownership Document</option>
+                  <option value="asset_photo">Asset Photograph</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">File (PDF / Image, max 10MB)</label>
+                <input type="file" name="file" class="form-control" accept=".pdf,.png,.jpg,.jpeg,.webp" required />
+              </div>
+              <div class="form-group" style="justify-content:flex-end;">
+                <button type="submit" class="btn btn-primary">Upload &amp; Scan Document</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><div class="card-title">Uploaded Documents</div></div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead><tr><th>Filename</th><th>Type</th><th>Verification</th><th>Notes</th><th>Uploaded</th></tr></thead>
+              <tbody id="myDocsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      LV.renderShell({ role: 'borrower', activeKey: 'documents', title: 'My Documents', subtitle: 'Private encrypted KYC & collateral document uploads' });
+      loadMyDocs();
+
+      document.getElementById('borrowerUploadForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const btn = f.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        btn.textContent = 'Uploading...';
+        try {
+          const fd = new FormData(f);
+          const res = await LV.request('/documents/upload', { method: 'POST', body: fd });
+          LV.toast(res.message, 'success');
+          f.reset();
+          loadMyDocs();
+        } catch (err) { LV.toast(err.message, 'error'); }
+        finally { btn.disabled = false; btn.textContent = 'Upload & Scan Document'; }
+      });
+    });
+
+    async function loadMyDocs() {
+      try {
+        const data = await LV.request('/documents');
+        const tbody = document.getElementById('myDocsBody');
+        tbody.innerHTML = data.rows.length ? data.rows.map((d) => `
+          <tr>
+            <td class="text-strong">${LV.escapeHtml(d.original_filename)}</td>
+            <td style="text-transform:capitalize;">${LV.escapeHtml(d.document_type.replace(/_/g, ' '))}</td>
+            <td>${LV.badge(d.verification_status)}</td>
+            <td class="text-muted">${LV.escapeHtml(d.verification_notes || 'Pending review')}</td>
+            <td>${LV.formatDate(d.created_at)}</td>
+          </tr>
+        `).join('') : '<tr><td colspan="5" style="text-align:center;padding:24px;" class="text-muted">No documents uploaded yet.</td></tr>';
+      } catch (err) { LV.toast(err.message, 'error'); }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GVN Finance – Smart Secured Lending &amp; Collateral Platform</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <link rel="stylesheet" href="/assets/css/landing.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+</head>
+<body class="page-enter">
+  <!-- Sticky Glass Navigation -->
+  <header class="lv-landing-nav">
+    <div class="lv-container lv-nav-inner">
+      <a href="/index.html" class="flex items-center gap-3" style="text-decoration:none;">
+        <div class="brand-mark">GVN</div>
+        <div>
+          <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:18px;color:#fff;line-height:1.15;">GVN Finance</div>
+          <div style="font-size:11px;color:#94A3B8;">Smart Lending Platform</div>
+        </div>
+      </a>
+
+      <nav class="lv-nav-links">
+        <a href="#estimator">Loan Studio</a>
+        <a href="#platform">Platform &amp; Collateral</a>
+        <a href="#how-it-works">How It Works</a>
+      </nav>
+
+      <div class="flex items-center gap-2">
+        <button class="btn btn-ghost btn-icon" id="lvHomeThemeToggle" title="Toggle Theme" style="color:#CBD5E1;border:1px solid rgba(255,255,255,0.14);"></button>
+        <a href="/login.html" class="btn btn-outline btn-sm" style="background:transparent;color:#fff;border-color:rgba(255,255,255,0.22);">Sign In</a>
+        <a href="/login.html?role=lender" class="btn btn-ghost btn-sm" style="color:#93C5FD;">Lender Console</a>
+        <a href="/register.html" class="btn btn-primary btn-sm">Apply in 60s</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Architectural Hero -->
+  <section class="lv-hero">
+    <div class="lv-container lv-hero-grid">
+      <div>
+        <div class="lv-hero-pill">
+          <span class="lv-pulse-dot"></span>
+          Razorpay Integrated • Live Face KYC • ACID Ledger
+        </div>
+        <h1>Smart <span class="lv-hero-accent">Asset-Backed Lending</span>, Built for Precision.</h1>
+        <p class="lv-hero-sub">
+          Estimate exact monthly interest in seconds, verify identity with live webcam face scan &amp; OCR, pledge gold, vehicle, or property collateral, and settle cleanly via Razorpay UPI &amp; NetBanking.
+        </p>
+
+        <div class="flex gap-3" style="flex-wrap:wrap;">
+          <button type="button" id="heroQuickApplyBtn" class="btn btn-primary btn-lg">
+            <i data-lucide="send" width="18" height="18"></i> Send Loan Request Now
+          </button>
+          <a href="#estimator" class="btn btn-outline btn-lg" style="background:rgba(255,255,255,0.05);color:#fff;border-color:rgba(255,255,255,0.18);">
+            Try Instant Estimator
+          </a>
+        </div>
+
+        <div class="lv-hero-meta">
+          <div class="lv-hero-meta-item"><i data-lucide="shield-check" width="15" height="15" style="color:#4ADE80;"></i> HMAC-Verified Razorpay</div>
+          <div class="lv-hero-meta-item"><i data-lucide="scan-face" width="15" height="15" style="color:#60A5FA;"></i> Live Face Scan KYC</div>
+          <div class="lv-hero-meta-item"><i data-lucide="file-text" width="15" height="15" style="color:#FBBF24;"></i> Dual-Pass OCR + PDF</div>
+          <div class="lv-hero-meta-item"><i data-lucide="bell-ring" width="15" height="15" style="color:#A78BFA;"></i> Daily Cron Alerts</div>
+        </div>
+      </div>
+
+      <!-- Seamless Blended 3D Showcase + Live Glass HUD -->
+      <div class="lv-hero-visual">
+        <div class="lv-hero-glow"></div>
+
+        <div class="lv-hud-card lv-hud-top">
+          <span class="lv-pulse-dot"></span>
+          <div>
+            <div style="font-size:12px;font-weight:700;">Lender Disbursement Ready</div>
+            <div style="font-size:11px;color:#94A3B8;">Direct Bank &amp; Razorpay Checkout</div>
+          </div>
+        </div>
+
+        <div class="lv-hero-art-wrap">
+          <img
+            src="/assets/images/hero-vault.jpg"
+            alt="GVN Finance Smart Collateral & Digital Lending Vault"
+            class="lv-hero-img"
+          />
+        </div>
+
+        <div class="lv-hud-card lv-hud-bottom">
+          <div class="flex justify-between items-center mb-1">
+            <span style="font-size:11px;color:#94A3B8;text-transform:uppercase;letter-spacing:0.06em;">Collateral &amp; Ledger</span>
+            <span class="font-mono" style="font-size:11px;color:#4ADE80;">DECIMAL(15,2)</span>
+          </div>
+          <div style="font-size:14px;font-weight:700;">Gold • Vehicle • Property Vault</div>
+          <div style="font-size:12px;color:#93C5FD;margin-top:2px;">Instant PDF Receipts &amp; FullCalendar</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Overlapping Instant Loan Request Studio -->
+  <section class="lv-studio-wrap" id="estimator">
+    <div class="lv-container">
+      <div class="lv-studio-card">
+        <div class="lv-studio-inputs">
+          <div class="flex justify-between items-center mb-3" style="flex-wrap:wrap;gap:8px;">
+            <div>
+              <h2 style="font-size:21px;">Instant Loan Request Studio</h2>
+              <p class="text-muted" style="font-size:13px;">Configure your loan terms and launch your application pre-filled</p>
+            </div>
+            <div class="lv-method-pills" role="group" aria-label="Interest Method">
+              <button type="button" class="lv-method-pill active" data-est-method="simple_monthly">Simple Monthly</button>
+              <button type="button" class="lv-method-pill" data-est-method="installment_emi">EMI</button>
+              <button type="button" class="lv-method-pill" data-est-method="simple_annual">Annual</button>
+            </div>
+          </div>
+
+          <div class="lv-preset-row">
+            <button type="button" class="lv-preset-btn" data-preset-amt="25000">₹25,000</button>
+            <button type="button" class="lv-preset-btn" data-preset-amt="50000">₹50,000</button>
+            <button type="button" class="lv-preset-btn active" data-preset-amt="100000">₹1,00,000</button>
+            <button type="button" class="lv-preset-btn" data-preset-amt="250000">₹2,50,000</button>
+            <button type="button" class="lv-preset-btn" data-preset-amt="500000">₹5,00,000</button>
+          </div>
+
+          <div class="form-group mb-3">
+            <div class="flex justify-between items-center">
+              <label class="form-label">Loan Amount</label>
+              <strong id="estAmountDisplay" class="font-mono" style="font-size:20px;color:var(--primary);">₹1,00,000</strong>
+            </div>
+            <input type="range" id="estAmountRange" class="lv-range" min="5000" max="1000000" step="5000" value="100000" />
+          </div>
+
+          <div class="form-grid mb-3">
+            <div class="form-group">
+              <label class="form-label">Duration (Months)</label>
+              <select id="estDuration" class="form-select">
+                <option value="3">3 Months</option>
+                <option value="6">6 Months</option>
+                <option value="12" selected>12 Months</option>
+                <option value="18">18 Months</option>
+                <option value="24">24 Months</option>
+                <option value="36">36 Months</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Est. Monthly Rate (%)</label>
+              <input type="number" id="estRate" class="form-control" value="2.0" min="0.5" max="5" step="0.1" />
+            </div>
+          </div>
+
+          <div class="form-group mb-3">
+            <label class="form-label">Collateral Asset Type</label>
+            <div class="lv-collateral-pills">
+              <button type="button" class="lv-col-pill active" data-est-col="gold">Gold</button>
+              <button type="button" class="lv-col-pill" data-est-col="vehicle">Vehicle</button>
+              <button type="button" class="lv-col-pill" data-est-col="property">Property</button>
+              <button type="button" class="lv-col-pill" data-est-col="other">Other</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Purpose of Loan</label>
+            <input type="text" id="estPurpose" class="form-control" placeholder="e.g., Inventory expansion, Medical, Education" value="Working Capital / Personal Need" />
+          </div>
+        </div>
+
+        <div class="lv-studio-quote">
+          <div>
+            <span class="badge badge-primary" style="background:rgba(49,92,253,0.28);color:#93C5FD;border-color:rgba(147,197,253,0.25);margin-bottom:12px;">Live Repayment Quote</span>
+            <h3 style="color:#fff;font-size:21px;margin-bottom:14px;">Summary Ready to Send</h3>
+
+            <div class="lv-quote-row">
+              <span style="color:#CBD5E1;font-size:13px;">Principal Requested</span>
+              <strong id="estPrincipalSummary" class="font-mono" style="font-size:16px;">₹1,00,000.00</strong>
+            </div>
+            <div class="lv-quote-row">
+              <span style="color:#CBD5E1;font-size:13px;" id="estPeriodicLabel">Monthly Interest</span>
+              <strong id="estMonthlyInterest" class="font-mono" style="font-size:18px;color:#93C5FD;">₹2,000.00</strong>
+            </div>
+            <div class="lv-quote-row">
+              <span style="color:#CBD5E1;font-size:13px;">Total Payable at Maturity</span>
+              <strong id="estTotalPayable" class="font-mono" style="font-size:18px;">₹1,24,000.00</strong>
+            </div>
+            <div class="lv-quote-row">
+              <span style="color:#CBD5E1;font-size:13px;">Collateral Category</span>
+              <strong id="estCollateralSummary" style="font-size:14px;text-transform:capitalize;color:#4ADE80;">Gold</strong>
+            </div>
+
+            <div style="margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.09);">
+              <div class="flex justify-between" style="font-size:11.5px;color:#CBD5E1;">
+                <span id="estPrincipalShareLabel">Principal: 80.6%</span>
+                <span id="estInterestShareLabel" style="color:#4ADE80;">Interest: 19.4%</span>
+              </div>
+              <div class="lv-split-bar">
+                <div class="lv-split-principal" id="estPrincipalBar" style="width:80.6%;"></div>
+                <div class="lv-split-interest" id="estInterestBar" style="width:19.4%;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <button type="button" id="estLaunchBtn" class="btn btn-primary btn-lg" style="width:100%;">
+              Request This Loan Now <i data-lucide="arrow-right" width="17" height="17"></i>
+            </button>
+            <div style="font-size:12px;color:#94A3B8;text-align:center;margin-top:10px;">
+              Pre-fills your application &amp; routes straight to the Lender Review Queue
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Institutional Capabilities Strip -->
+      <div class="lv-metrics-strip">
+        <div class="lv-metric-pill">
+          <div class="kpi-icon kpi-icon-blue"><i data-lucide="calculator" width="20" height="20"></i></div>
+          <div>
+            <div class="lv-metric-num font-mono">0.00</div>
+            <div class="text-muted" style="font-size:12px;">Integer-Paise Float Drift</div>
+          </div>
+        </div>
+        <div class="lv-metric-pill">
+          <div class="kpi-icon kpi-icon-green"><i data-lucide="scan-face" width="20" height="20"></i></div>
+          <div>
+            <div class="lv-metric-num font-mono">128-D</div>
+            <div class="text-muted" style="font-size:12px;">ResNet Biometric ID Match</div>
+          </div>
+        </div>
+        <div class="lv-metric-pill">
+          <div class="kpi-icon kpi-icon-amber"><i data-lucide="file-spreadsheet" width="20" height="20"></i></div>
+          <div>
+            <div class="lv-metric-num font-mono">9 + CSV/PDF</div>
+            <div class="text-muted" style="font-size:12px;">Audit &amp; Financial Reports</div>
+          </div>
+        </div>
+        <div class="lv-metric-pill">
+          <div class="kpi-icon kpi-icon-navy"><i data-lucide="shield-check" width="20" height="20"></i></div>
+          <div>
+            <div class="lv-metric-num font-mono">ACID</div>
+            <div class="text-muted" style="font-size:12px;">Immutable MySQL Ledger</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Cohesive Bento Platform & Collateral Showcase -->
+  <section class="lv-section" id="platform">
+    <div class="lv-container">
+      <div class="lv-section-head">
+        <h2>Built for Both Borrowers &amp; Discerning Engineers</h2>
+        <p>Every asset class, payment channel, and verification check unified in one precision platform.</p>
+      </div>
+
+      <div class="lv-bento-grid">
+        <div class="card card-hover lv-bento-card lv-bento-span-4">
+          <div>
+            <div class="kpi-icon kpi-icon-amber mb-3"><i data-lucide="gem" width="22" height="22"></i></div>
+            <h3 style="font-size:18px;margin-bottom:8px;">Gold Collateral</h3>
+            <p class="text-muted" style="font-size:13.5px;">22K/24K jewellery &amp; coin valuation by gram weight and purity with physical vault status.</p>
+          </div>
+          <button type="button" class="btn btn-outline" data-quick-col="gold">Apply with Gold <i data-lucide="arrow-right" width="15" height="15"></i></button>
+        </div>
+
+        <div class="card card-hover lv-bento-card lv-bento-span-4">
+          <div>
+            <div class="kpi-icon kpi-icon-blue mb-3"><i data-lucide="car" width="22" height="22"></i></div>
+            <h3 style="font-size:18px;margin-bottom:8px;">Vehicle Collateral</h3>
+            <p class="text-muted" style="font-size:13.5px;">Cars, two-wheelers &amp; commercial fleets backed by RC, insurance &amp; market appraisal.</p>
+          </div>
+          <button type="button" class="btn btn-outline" data-quick-col="vehicle">Apply with Vehicle <i data-lucide="arrow-right" width="15" height="15"></i></button>
+        </div>
+
+        <div class="card card-hover lv-bento-card lv-bento-span-4">
+          <div>
+            <div class="kpi-icon kpi-icon-green mb-3"><i data-lucide="building-2" width="22" height="22"></i></div>
+            <h3 style="font-size:18px;margin-bottom:8px;">Property Collateral</h3>
+            <p class="text-muted" style="font-size:13.5px;">Residential &amp; commercial properties with deed inspection for higher principal limits.</p>
+          </div>
+          <button type="button" class="btn btn-outline" data-quick-col="property">Apply with Property <i data-lucide="arrow-right" width="15" height="15"></i></button>
+        </div>
+
+        <div class="card card-hover lv-bento-card lv-bento-dark lv-bento-span-8">
+          <div>
+            <div class="lv-arch-tag" style="color:#60A5FA;">MySQL 8 ACID • Integer-Paise Math • Razorpay HMAC-SHA256</div>
+            <h3 style="font-size:21px;margin:10px 0 8px;">Auditable Financial Ledger &amp; Two-Way Razorpay Payments</h3>
+            <p style="font-size:14px;">Lenders disburse directly to customer bank accounts through Razorpay Checkout on approval, while borrowers repay via UPI, NetBanking, Cards, or Wallets with automatic PDF receipts and immutable reversal entries.</p>
+            <div class="lv-pipeline mt-3">
+              <span class="lv-pipe-node">WebRTC Selfie</span>
+              <span class="lv-pipe-arrow">&rarr;</span>
+              <span class="lv-pipe-node">128-D ID Match</span>
+              <span class="lv-pipe-arrow">&rarr;</span>
+              <span class="lv-pipe-node">MySQL ACID</span>
+              <span class="lv-pipe-arrow">&rarr;</span>
+              <span class="lv-pipe-node">Razorpay Checkout</span>
+              <span class="lv-pipe-arrow">&rarr;</span>
+              <span class="lv-pipe-node">PDFKit Receipt</span>
+            </div>
+          </div>
+          <div class="flex gap-2" style="flex-wrap:wrap;">
+            <span class="badge" style="background:rgba(255,255,255,0.08);color:#E2E8F0;">Zero Float Drift</span>
+            <span class="badge" style="background:rgba(255,255,255,0.08);color:#E2E8F0;">Dual-Pass OCR + PDFParse</span>
+            <span class="badge" style="background:rgba(255,255,255,0.08);color:#E2E8F0;">Asia/Kolkata Cron Reminders</span>
+          </div>
+        </div>
+
+        <div class="card card-hover lv-bento-card lv-bento-span-4">
+          <div>
+            <div class="lv-arch-tag">WebRTC + Private Vault</div>
+            <h3 style="font-size:18px;margin:8px 0 8px;">Live Face Scan KYC</h3>
+            <p class="text-muted" style="font-size:13.5px;">Every new borrower scans their face via live camera during onboarding so the lender verifies identity visually before funding.</p>
+          </div>
+          <a href="/register.html" class="btn btn-primary btn-sm">Verify &amp; Register</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3-Step Approval Process -->
+  <section class="lv-section" id="how-it-works" style="background:var(--surface);border-top:1px solid var(--border);border-bottom:1px solid var(--border);">
+    <div class="lv-container">
+      <div class="lv-section-head">
+        <h2>From Request to Funds in 3 Clear Steps</h2>
+        <p>Engineered to capture complete KYC, bank, and collateral details upfront for instant lender review.</p>
+      </div>
+
+      <div class="grid-3">
+        <div class="card lv-bento-card">
+          <div>
+            <div class="lv-step-num">1</div>
+            <h3 style="font-size:17px;margin-bottom:8px;">Register with Face Scan</h3>
+            <p class="text-muted" style="font-size:13.5px;">Create your profile with a live webcam face verification and your receiving bank details.</p>
+          </div>
+        </div>
+        <div class="card lv-bento-card">
+          <div>
+            <div class="lv-step-num">2</div>
+            <h3 style="font-size:17px;margin-bottom:8px;">Submit Asset &amp; Docs</h3>
+            <p class="text-muted" style="font-size:13.5px;">Complete all loan, collateral, and supporting PDF/image document uploads checked by OCR.</p>
+          </div>
+        </div>
+        <div class="card lv-bento-card">
+          <div>
+            <div class="lv-step-num">3</div>
+            <h3 style="font-size:17px;margin-bottom:8px;">Razorpay Payout &amp; Schedule</h3>
+            <p class="text-muted" style="font-size:13.5px;">Lender approves and pays directly via Razorpay; you track dues and repay via UPI/NetBanking.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Bottom CTA Banner -->
+  <section class="lv-section">
+    <div class="lv-container">
+      <div class="lv-cta-banner">
+        <div>
+          <h2>Ready to send your loan request?</h2>
+          <p>Register in under a minute or sign in to submit directly to the lender console.</p>
+        </div>
+        <div class="flex gap-3" style="flex-wrap:wrap;">
+          <a href="/register.html" class="btn btn-primary btn-lg">Start Application</a>
+          <a href="/login.html" class="btn btn-outline btn-lg" style="background:rgba(255,255,255,0.08);color:#fff;border-color:rgba(255,255,255,0.24);">Borrower Sign In</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer style="padding:28px 0;border-top:1px solid var(--border);color:var(--text-muted);font-size:13px;">
+    <div class="lv-container flex justify-between items-center" style="flex-wrap:wrap;gap:12px;">
+      <div><strong>GVN Finance</strong> — Smart Lending &amp; Collateral Management System</div>
+      <div><a href="/login.html?role=lender">Authorized Lender Console</a> • <a href="/login.html">Borrower Portal</a></div>
+    </div>
+  </footer>
+
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/landing.js"></script>
+</body>
+</html>

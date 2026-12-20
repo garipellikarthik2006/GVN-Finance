@@ -1,0 +1,438 @@
+-- ============================================================================
+-- GVN Finance – Smart Lending & Collateral Management System
+-- MySQL 8.0+ Normalized Relational Database Schema
+-- Uses DECIMAL(15,2) for all monetary amounts, Foreign Keys, Indexes & InnoDB
+-- ============================================================================
+
+CREATE DATABASE IF NOT EXISTS loanvault_db
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+
+USE loanvault_db;
+
+-- 1. ADMINS (Single Authorized Lender / Owner)
+CREATE TABLE IF NOT EXISTS admins (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  full_name VARCHAR(120) NOT NULL,
+  email VARCHAR(160) NOT NULL,
+  phone VARCHAR(24) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  business_name VARCHAR(160) NOT NULL DEFAULT 'GVN Finance',
+  reminder_hour TINYINT UNSIGNED NOT NULL DEFAULT 8,
+  reminder_minute TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  timezone VARCHAR(64) NOT NULL DEFAULT 'Asia/Kolkata',
+  email_reminders_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  daily_digest_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  default_interest_rate DECIMAL(6,3) NOT NULL DEFAULT 2.000,
+  reset_token_hash VARCHAR(255) NULL,
+  reset_token_expires_at DATETIME NULL,
+  last_login_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_admins_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 2. BORROWERS
+CREATE TABLE IF NOT EXISTS borrowers (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  borrower_code VARCHAR(24) NOT NULL,
+  full_name VARCHAR(140) NOT NULL,
+  dob DATE NOT NULL,
+  mobile VARCHAR(24) NOT NULL,
+  email VARCHAR(160) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  residential_address TEXT NOT NULL,
+  occupation VARCHAR(120) NOT NULL,
+  monthly_income DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  id_type ENUM('aadhaar','pan','passport','driving_license','voter_id','other') NOT NULL DEFAULT 'aadhaar',
+  id_number VARCHAR(64) NOT NULL,
+  emergency_contact_name VARCHAR(120) NOT NULL,
+  emergency_contact_phone VARCHAR(24) NOT NULL,
+  emergency_contact_relation VARCHAR(60) NOT NULL DEFAULT 'Family',
+  bank_account_holder VARCHAR(140) NULL,
+  bank_account_number VARCHAR(40) NULL,
+  bank_ifsc VARCHAR(20) NULL,
+  bank_name VARCHAR(120) NULL,
+  upi_id VARCHAR(120) NULL,
+  face_photo_path VARCHAR(500) NULL,
+  face_scan_verified TINYINT(1) NOT NULL DEFAULT 0,
+  face_scanned_at DATETIME NULL,
+  face_match_status ENUM('Not Checked','Matched','Needs Review','Mismatch','No ID Face') NOT NULL DEFAULT 'Not Checked',
+  face_match_score DECIMAL(5,2) NULL,
+  face_match_details JSON NULL,
+  face_matched_at DATETIME NULL,
+  status ENUM('active','inactive','blocked') NOT NULL DEFAULT 'active',
+  reset_token_hash VARCHAR(255) NULL,
+  reset_token_expires_at DATETIME NULL,
+  last_login_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_borrowers_code (borrower_code),
+  UNIQUE KEY uq_borrowers_email (email),
+  UNIQUE KEY uq_borrowers_mobile (mobile),
+  KEY idx_borrowers_status (status),
+  KEY idx_borrowers_name (full_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 3. LOAN APPLICATIONS
+CREATE TABLE IF NOT EXISTS loan_applications (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  application_code VARCHAR(32) NOT NULL,
+  borrower_id INT UNSIGNED NOT NULL,
+  requested_amount DECIMAL(15,2) NOT NULL,
+  loan_purpose VARCHAR(255) NOT NULL,
+  preferred_duration_months SMALLINT UNSIGNED NOT NULL,
+  proposed_interest_rate DECIMAL(6,3) NOT NULL DEFAULT 2.000,
+  interest_method ENUM('simple_monthly','simple_annual','installment_emi','periodic') NOT NULL DEFAULT 'simple_monthly',
+  preferred_repayment_frequency ENUM('monthly','weekly','biweekly','quarterly','lump_sum') NOT NULL DEFAULT 'monthly',
+  collateral_category ENUM('gold','vehicle','property','other','none') NOT NULL DEFAULT 'gold',
+  status ENUM('Pending','Under Review','Additional Information Required','Approved','Rejected') NOT NULL DEFAULT 'Pending',
+  lender_notes TEXT NULL,
+  rejection_reason TEXT NULL,
+  submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reviewed_at DATETIME NULL,
+  reviewed_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_applications_code (application_code),
+  KEY idx_applications_borrower (borrower_id),
+  KEY idx_applications_status (status),
+  KEY idx_applications_submitted (submitted_at),
+  CONSTRAINT fk_applications_borrower FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE CASCADE,
+  CONSTRAINT fk_applications_reviewer FOREIGN KEY (reviewed_by) REFERENCES admins (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 4. BORROWER DOCUMENTS
+CREATE TABLE IF NOT EXISTS borrower_documents (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  borrower_id INT UNSIGNED NOT NULL,
+  application_id INT UNSIGNED NULL,
+  loan_id INT UNSIGNED NULL,
+  document_type ENUM(
+    'identity_proof',
+    'address_proof',
+    'income_proof',
+    'gold_document',
+    'vehicle_rc',
+    'property_document',
+    'asset_photo',
+    'other'
+  ) NOT NULL,
+  original_filename VARCHAR(255) NOT NULL,
+  stored_filename VARCHAR(255) NOT NULL,
+  file_path VARCHAR(500) NOT NULL,
+  mime_type VARCHAR(120) NOT NULL,
+  file_size INT UNSIGNED NOT NULL,
+  file_hash CHAR(64) NOT NULL,
+  is_duplicate TINYINT(1) NOT NULL DEFAULT 0,
+  ocr_text LONGTEXT NULL,
+  extracted_data JSON NULL,
+  mismatched_fields JSON NULL,
+  missing_fields JSON NULL,
+  document_expiry_date DATE NULL,
+  is_expired TINYINT(1) NOT NULL DEFAULT 0,
+  verification_status ENUM('Needs Review','Verified','Rejected') NOT NULL DEFAULT 'Needs Review',
+  verification_notes TEXT NULL,
+  verified_by INT UNSIGNED NULL,
+  verified_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_docs_borrower (borrower_id),
+  KEY idx_docs_application (application_id),
+  KEY idx_docs_loan (loan_id),
+  KEY idx_docs_hash (file_hash),
+  KEY idx_docs_status (verification_status),
+  CONSTRAINT fk_docs_borrower FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE CASCADE,
+  CONSTRAINT fk_docs_application FOREIGN KEY (application_id) REFERENCES loan_applications (id) ON DELETE SET NULL,
+  CONSTRAINT fk_docs_verifier FOREIGN KEY (verified_by) REFERENCES admins (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 5. COLLATERALS
+CREATE TABLE IF NOT EXISTS collaterals (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  borrower_id INT UNSIGNED NOT NULL,
+  application_id INT UNSIGNED NULL,
+  loan_id INT UNSIGNED NULL,
+  collateral_type ENUM('gold','vehicle','property','other') NOT NULL,
+  title VARCHAR(180) NOT NULL,
+  estimated_value DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  appraised_value DECIMAL(15,2) NULL,
+  gold_type VARCHAR(100) NULL,
+  gold_weight_grams DECIMAL(10,3) NULL,
+  gold_purity VARCHAR(40) NULL,
+  vehicle_category VARCHAR(80) NULL,
+  vehicle_reg_number VARCHAR(40) NULL,
+  vehicle_manufacturer VARCHAR(80) NULL,
+  vehicle_model VARCHAR(80) NULL,
+  vehicle_rc_details VARCHAR(255) NULL,
+  vehicle_insurance_info VARCHAR(255) NULL,
+  property_type VARCHAR(80) NULL,
+  property_location VARCHAR(255) NULL,
+  property_description TEXT NULL,
+  ownership_evidence_notes TEXT NULL,
+  details JSON NULL,
+  photo_paths JSON NULL,
+  inspection_status ENUM('Pending','Inspected','Verified','Rejected') NOT NULL DEFAULT 'Pending',
+  valuation_notes TEXT NULL,
+  inspected_by INT UNSIGNED NULL,
+  inspected_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_collaterals_borrower (borrower_id),
+  KEY idx_collaterals_application (application_id),
+  KEY idx_collaterals_loan (loan_id),
+  KEY idx_collaterals_type (collateral_type),
+  KEY idx_collaterals_status (inspection_status),
+  CONSTRAINT fk_collaterals_borrower FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE CASCADE,
+  CONSTRAINT fk_collaterals_application FOREIGN KEY (application_id) REFERENCES loan_applications (id) ON DELETE SET NULL,
+  CONSTRAINT fk_collaterals_inspector FOREIGN KEY (inspected_by) REFERENCES admins (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 6. LOANS
+CREATE TABLE IF NOT EXISTS loans (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  loan_code VARCHAR(32) NOT NULL,
+  application_id INT UNSIGNED NULL,
+  borrower_id INT UNSIGNED NOT NULL,
+  principal_amount DECIMAL(15,2) NOT NULL,
+  interest_rate DECIMAL(6,3) NOT NULL,
+  interest_method ENUM('simple_monthly','simple_annual','installment_emi','periodic') NOT NULL DEFAULT 'simple_monthly',
+  duration_months SMALLINT UNSIGNED NOT NULL,
+  repayment_frequency ENUM('monthly','weekly','biweekly','quarterly','lump_sum') NOT NULL DEFAULT 'monthly',
+  total_interest_expected DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  total_payable DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  principal_paid DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  interest_paid DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  total_paid DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  principal_outstanding DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  interest_outstanding DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  start_date DATE NOT NULL,
+  maturity_date DATE NOT NULL,
+  next_due_date DATE NULL,
+  agreement_accepted TINYINT(1) NOT NULL DEFAULT 0,
+  agreement_accepted_at DATETIME NULL,
+  disbursed_at DATETIME NULL,
+  payout_mode ENUM('manual','online_gateway') NOT NULL DEFAULT 'manual',
+  payout_status ENUM('Not Initiated','Initiated','Completed','Failed') NOT NULL DEFAULT 'Not Initiated',
+  payout_gateway_ref VARCHAR(100) NULL,
+  autopay_mandate_id INT UNSIGNED NULL,
+  status ENUM('Pending Activation','Active','Overdue','Settled','Defaulted','Closed') NOT NULL DEFAULT 'Pending Activation',
+  lender_notes TEXT NULL,
+  approved_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_loans_code (loan_code),
+  KEY idx_loans_borrower (borrower_id),
+  KEY idx_loans_application (application_id),
+  KEY idx_loans_status (status),
+  KEY idx_loans_next_due (next_due_date),
+  CONSTRAINT fk_loans_borrower FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_loans_application FOREIGN KEY (application_id) REFERENCES loan_applications (id) ON DELETE SET NULL,
+  CONSTRAINT fk_loans_approver FOREIGN KEY (approved_by) REFERENCES admins (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Add foreign keys from documents and collaterals to loans now that loans table exists
+ALTER TABLE borrower_documents
+  ADD CONSTRAINT fk_docs_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE SET NULL;
+
+ALTER TABLE collaterals
+  ADD CONSTRAINT fk_collaterals_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE SET NULL;
+
+-- 7. PAYMENT SCHEDULES
+CREATE TABLE IF NOT EXISTS payment_schedules (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  loan_id INT UNSIGNED NOT NULL,
+  borrower_id INT UNSIGNED NOT NULL,
+  installment_number SMALLINT UNSIGNED NOT NULL,
+  payment_type ENUM('interest','principal','installment','settlement') NOT NULL DEFAULT 'installment',
+  due_date DATE NOT NULL,
+  principal_due DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  interest_due DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  total_due DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  amount_paid DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  remaining_due DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  status ENUM('Upcoming','Due Today','Overdue','Partial','Paid','Waived') NOT NULL DEFAULT 'Upcoming',
+  paid_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_schedules_loan (loan_id),
+  KEY idx_schedules_borrower (borrower_id),
+  KEY idx_schedules_due_date (due_date),
+  KEY idx_schedules_status (status),
+  KEY idx_schedules_due_status (due_date, status),
+  CONSTRAINT fk_schedules_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE CASCADE,
+  CONSTRAINT fk_schedules_borrower FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 8. TRANSACTIONS (Immutable Financial Ledger)
+CREATE TABLE IF NOT EXISTS transactions (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  transaction_code VARCHAR(36) NOT NULL,
+  borrower_id INT UNSIGNED NOT NULL,
+  loan_id INT UNSIGNED NOT NULL,
+  schedule_id INT UNSIGNED NULL,
+  transaction_type ENUM(
+    'loan_disbursement',
+    'interest_received',
+    'principal_repayment',
+    'partial_payment',
+    'full_settlement',
+    'reversal'
+  ) NOT NULL,
+  amount DECIMAL(15,2) NOT NULL,
+  principal_component DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  interest_component DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  transaction_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  payment_method ENUM('cash','upi','bank_transfer','cheque','card','online_gateway','autopay','other') NOT NULL DEFAULT 'upi',
+  reference_number VARCHAR(100) NULL,
+  description VARCHAR(500) NULL,
+  reversed_transaction_id INT UNSIGNED NULL,
+  receipt_path VARCHAR(500) NULL,
+  recorded_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_transactions_code (transaction_code),
+  KEY idx_tx_borrower (borrower_id),
+  KEY idx_tx_loan (loan_id),
+  KEY idx_tx_schedule (schedule_id),
+  KEY idx_tx_type (transaction_type),
+  KEY idx_tx_date (transaction_date),
+  CONSTRAINT fk_tx_borrower FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_tx_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_tx_schedule FOREIGN KEY (schedule_id) REFERENCES payment_schedules (id) ON DELETE SET NULL,
+  CONSTRAINT fk_tx_reversed FOREIGN KEY (reversed_transaction_id) REFERENCES transactions (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_tx_recorder FOREIGN KEY (recorded_by) REFERENCES admins (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 9. NOTIFICATIONS
+CREATE TABLE IF NOT EXISTS notifications (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  recipient_role ENUM('admin','borrower') NOT NULL,
+  recipient_id INT UNSIGNED NOT NULL,
+  loan_id INT UNSIGNED NULL,
+  schedule_id INT UNSIGNED NULL,
+  notification_type ENUM(
+    'new_application',
+    'loan_approved',
+    'loan_rejected',
+    'docs_requested',
+    'payment_due_tomorrow',
+    'payment_due_today',
+    'payment_overdue',
+    'payment_received',
+    'loan_settled',
+    'daily_summary',
+    'system'
+  ) NOT NULL,
+  title VARCHAR(180) NOT NULL,
+  message TEXT NOT NULL,
+  dedup_key VARCHAR(120) NULL,
+  is_read TINYINT(1) NOT NULL DEFAULT 0,
+  email_sent TINYINT(1) NOT NULL DEFAULT 0,
+  email_sent_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_notifications_dedup (dedup_key),
+  KEY idx_notifications_recipient (recipient_role, recipient_id, is_read),
+  KEY idx_notifications_type (notification_type),
+  KEY idx_notifications_created (created_at),
+  CONSTRAINT fk_notifications_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE SET NULL,
+  CONSTRAINT fk_notifications_schedule FOREIGN KEY (schedule_id) REFERENCES payment_schedules (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 10. VERIFICATION RECORDS
+CREATE TABLE IF NOT EXISTS verification_records (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  entity_type ENUM('document','collateral','borrower','application') NOT NULL,
+  entity_id INT UNSIGNED NOT NULL,
+  borrower_id INT UNSIGNED NOT NULL,
+  application_id INT UNSIGNED NULL,
+  status ENUM('Verified','Needs Review','Rejected') NOT NULL,
+  ocr_comparison_summary JSON NULL,
+  notes TEXT NULL,
+  verified_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_verifications_entity (entity_type, entity_id),
+  KEY idx_verifications_borrower (borrower_id),
+  KEY idx_verifications_application (application_id),
+  CONSTRAINT fk_verifications_borrower FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE CASCADE,
+  CONSTRAINT fk_verifications_application FOREIGN KEY (application_id) REFERENCES loan_applications (id) ON DELETE SET NULL,
+  CONSTRAINT fk_verifications_admin FOREIGN KEY (verified_by) REFERENCES admins (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 11. AUDIT LOGS
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  actor_role ENUM('admin','borrower','system') NOT NULL,
+  actor_id INT UNSIGNED NULL,
+  action VARCHAR(120) NOT NULL,
+  entity_type VARCHAR(60) NOT NULL,
+  entity_id INT UNSIGNED NULL,
+  details JSON NULL,
+  ip_address VARCHAR(45) NULL,
+  user_agent VARCHAR(255) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_audit_actor (actor_role, actor_id),
+  KEY idx_audit_entity (entity_type, entity_id),
+  KEY idx_audit_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 12. AUTOPAY MANDATES (Borrower e-Mandate / UPI AutoPay Trust Gate)
+CREATE TABLE IF NOT EXISTS autopay_mandates (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  mandate_code VARCHAR(36) NOT NULL,
+  borrower_id INT UNSIGNED NOT NULL,
+  provider ENUM('razorpay_emandate','upi_autopay','bank_nach','sandbox_autopay') NOT NULL DEFAULT 'upi_autopay',
+  upi_id VARCHAR(120) NULL,
+  bank_account_holder VARCHAR(140) NULL,
+  bank_account_last4 VARCHAR(8) NULL,
+  bank_ifsc VARCHAR(20) NULL,
+  max_debit_amount DECIMAL(15,2) NOT NULL DEFAULT 50000.00,
+  status ENUM('Pending','Active','Paused','Revoked') NOT NULL DEFAULT 'Pending',
+  gateway_mandate_id VARCHAR(120) NULL,
+  authorized_at DATETIME NULL,
+  revoked_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_mandate_code (mandate_code),
+  KEY idx_mandate_borrower_status (borrower_id, status),
+  CONSTRAINT fk_mandate_borrower FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 13. ONLINE PAYMENT ORDERS (Checkout Orders & Gateway Verification)
+CREATE TABLE IF NOT EXISTS payment_orders (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  order_code VARCHAR(40) NOT NULL,
+  borrower_id INT UNSIGNED NOT NULL,
+  loan_id INT UNSIGNED NOT NULL,
+  schedule_id INT UNSIGNED NULL,
+  amount DECIMAL(15,2) NOT NULL,
+  currency VARCHAR(8) NOT NULL DEFAULT 'INR',
+  gateway_provider ENUM('razorpay','sandbox') NOT NULL DEFAULT 'sandbox',
+  gateway_order_id VARCHAR(120) NOT NULL,
+  gateway_payment_id VARCHAR(120) NULL,
+  gateway_signature VARCHAR(255) NULL,
+  payment_channel ENUM('upi','card','netbanking','autopay','wallet') NOT NULL DEFAULT 'upi',
+  status ENUM('Created','Paid','Failed','Cancelled') NOT NULL DEFAULT 'Created',
+  paid_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_order_code (order_code),
+  UNIQUE KEY uq_gateway_order (gateway_order_id),
+  KEY idx_po_borrower (borrower_id),
+  KEY idx_po_loan (loan_id),
+  CONSTRAINT fk_po_borrower FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE CASCADE,
+  CONSTRAINT fk_po_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE CASCADE,
+  CONSTRAINT fk_po_schedule FOREIGN KEY (schedule_id) REFERENCES payment_schedules (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

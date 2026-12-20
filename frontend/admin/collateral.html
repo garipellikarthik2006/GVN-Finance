@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Collateral Vault – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card mb-4" style="padding:14px 18px;border-left:4px solid var(--warning);">
+          <strong>Physical &amp; Legal Verification Notice:</strong> Uploaded documents or photographs do not automatically prove genuine ownership. Always perform physical inspection and authorized registry checks before approving collateral.
+        </div>
+
+        <div class="card">
+          <div class="table-toolbar">
+            <div class="search-input-wrap">
+              <i data-lucide="search" width="16" height="16" class="search-input-icon"></i>
+              <input type="text" id="colSearch" class="form-control" placeholder="Search asset, borrower, reg #, or location..." />
+            </div>
+            <div class="flex gap-2">
+              <select id="colTypeFilter" class="form-select" style="width:160px;">
+                <option value="">All Types</option>
+                <option value="gold">Gold</option>
+                <option value="vehicle">Vehicle</option>
+                <option value="property">Property</option>
+                <option value="other">Other</option>
+              </select>
+              <select id="colStatusFilter" class="form-select" style="width:170px;">
+                <option value="">All Inspection</option>
+                <option value="Pending">Pending</option>
+                <option value="Inspected">Inspected</option>
+                <option value="Verified">Verified</option>
+                <option value="Rejected">Rejected</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Asset &amp; Type</th>
+                  <th>Borrower</th>
+                  <th>Key Specifications</th>
+                  <th>Estimated / Appraised</th>
+                  <th>Linked Loan</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="collateralTableBody"></tbody>
+            </table>
+          </div>
+          <div class="table-footer" id="collateralPagination"></div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Inspect Collateral Modal -->
+  <div class="modal-backdrop" id="inspectColModal">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3>Collateral Inspection &amp; Valuation</h3>
+        <button class="btn btn-ghost btn-icon" id="closeInspectModal"><i data-lucide="x" width="18" height="18"></i></button>
+      </div>
+      <div class="modal-body">
+        <form id="inspectColForm">
+          <input type="hidden" name="collateral_id" />
+          <div id="inspectColSummary" class="card mb-3" style="padding:12px 14px;background:var(--surface-alt);font-size:13px;"></div>
+          <div class="mb-4">
+            <div style="font-size:13px;font-weight:700;margin-bottom:8px;">Attached Asset Photos &amp; Ownership Proofs</div>
+            <div id="inspectColMedia"></div>
+          </div>
+          <div class="form-group mb-3">
+            <label class="form-label">Inspection Status</label>
+            <select name="inspection_status" class="form-select" required>
+              <option value="Pending">Pending</option>
+              <option value="Inspected">Inspected</option>
+              <option value="Verified">Verified</option>
+              <option value="Rejected">Rejected</option>
+            </select>
+          </div>
+          <div class="form-group mb-3">
+            <label class="form-label">Appraised Value (₹)</label>
+            <input type="number" name="appraised_value" class="form-control" min="0" step="100" />
+          </div>
+          <div class="form-group mb-4">
+            <label class="form-label">Valuation &amp; Physical Inspection Notes</label>
+            <textarea name="valuation_notes" class="form-textarea" rows="3" placeholder="Enter assay/title/RC physical verification observations..."></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary">Save Inspection Record</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script>
+    let colRows = [];
+    const colPagination = { limit: 25, offset: 0, total: 0 };
+    document.addEventListener('DOMContentLoaded', () => {
+      LV.renderShell({ role: 'admin', activeKey: 'collateral', title: 'Collateral Management Vault', subtitle: 'Inspect, appraise & verify gold, vehicle, property & other pledged assets' });
+      const resetAndLoad = () => { colPagination.offset = 0; loadCollateral(); };
+      document.getElementById('colSearch').addEventListener('input', LV.debounce(resetAndLoad, 300));
+      document.getElementById('colTypeFilter').addEventListener('change', resetAndLoad);
+      document.getElementById('colStatusFilter').addEventListener('change', resetAndLoad);
+      document.getElementById('closeInspectModal').addEventListener('click', () => document.getElementById('inspectColModal').classList.remove('open'));
+      document.getElementById('inspectColForm').addEventListener('submit', saveInspection);
+      loadCollateral();
+    });
+
+    async function loadCollateral() {
+      const search = document.getElementById('colSearch').value.trim();
+      const type = document.getElementById('colTypeFilter').value;
+      const status = document.getElementById('colStatusFilter').value;
+      try {
+        const qs = new URLSearchParams({
+          search,
+          type,
+          status,
+          limit: String(colPagination.limit),
+          offset: String(colPagination.offset),
+        });
+        const data = await LV.request(`/collateral?${qs.toString()}`);
+        colRows = data.rows || [];
+        colPagination.total = Number(data.total ?? colRows.length);
+        if (colPagination.offset > 0 && colRows.length === 0 && colPagination.total > 0) {
+          colPagination.offset = Math.max(0, Math.floor((colPagination.total - 1) / colPagination.limit) * colPagination.limit);
+          return loadCollateral();
+        }
+        const tbody = document.getElementById('collateralTableBody');
+        tbody.innerHTML = colRows.length ? colRows.map((c) => {
+          let specs = c.ownership_evidence_notes || '—';
+          if (c.collateral_type === 'gold') specs = `${c.gold_weight_grams || '?'}g • ${c.gold_purity || ''}`;
+          if (c.collateral_type === 'vehicle') specs = `${c.vehicle_reg_number || ''} • ${c.vehicle_manufacturer || ''} ${c.vehicle_model || ''}`;
+          if (c.collateral_type === 'property') specs = `${c.property_type || ''} • ${c.property_location || ''}`;
+          const docCount = Array.isArray(c.documents) ? c.documents.length : 0;
+          const photoCount = Array.isArray(c.documents) ? c.documents.filter((d) => d.document_type === 'asset_photo' || (d.mime_type || '').startsWith('image/')).length : 0;
+          return `
+            <tr>
+              <td>
+                <div class="text-strong">${LV.escapeHtml(c.title)}</div>
+                <div class="flex gap-1 mt-1" style="flex-wrap:wrap;">
+                  <span class="badge badge-info">${c.collateral_type.toUpperCase()}</span>
+                  <span class="badge ${photoCount > 0 ? 'badge-success' : 'badge-neutral'}">${photoCount} photo(s) • ${docCount} file(s)</span>
+                </div>
+              </td>
+              <td><div>${LV.escapeHtml(c.borrower_name)}</div><div class="text-muted" style="font-size:12px;">${LV.escapeHtml(c.borrower_code)}</div></td>
+              <td style="font-size:12.5px;">${LV.escapeHtml(specs)}</td>
+              <td class="font-mono"><div>Est: ${LV.formatINR(c.estimated_value)}</div><div class="text-strong">App: ${c.appraised_value ? LV.formatINR(c.appraised_value) : '—'}</div></td>
+              <td>${LV.escapeHtml(c.loan_code || c.application_code || '—')}</td>
+              <td>${LV.badge(c.inspection_status)}</td>
+              <td><button class="btn btn-outline btn-sm" onclick="openInspect(${c.id})">Inspect</button></td>
+            </tr>
+          `;
+        }).join('') : '<tr><td colspan="7" style="text-align:center;padding:28px;" class="text-muted">No collateral records found.</td></tr>';
+
+        LV.renderPagination('collateralPagination', {
+          total: colPagination.total,
+          limit: colPagination.limit,
+          offset: colPagination.offset,
+          noun: 'collateral items',
+          onPageChange: (nextOffset) => { colPagination.offset = nextOffset; loadCollateral(); },
+          onLimitChange: (nextLimit) => { colPagination.limit = nextLimit; colPagination.offset = 0; loadCollateral(); },
+        });
+      } catch (err) { LV.toast(err.message, 'error'); }
+    }
+
+    function openInspect(id) {
+      const c = colRows.find((r) => r.id === id);
+      if (!c) return;
+      const f = document.getElementById('inspectColForm');
+      f.collateral_id.value = c.id;
+      f.inspection_status.value = c.inspection_status;
+      f.appraised_value.value = c.appraised_value ?? c.estimated_value;
+      f.valuation_notes.value = c.valuation_notes || '';
+
+      let detailLines = [];
+      if (c.collateral_type === 'gold') detailLines.push(`Gold Type: ${c.gold_type || '—'} • Weight: ${c.gold_weight_grams || '—'}g • Purity: ${c.gold_purity || '—'}`);
+      if (c.collateral_type === 'vehicle') detailLines.push(`Vehicle: ${c.vehicle_category || ''} ${c.vehicle_manufacturer || ''} ${c.vehicle_model || ''} • Reg: ${c.vehicle_reg_number || '—'} • RC: ${c.vehicle_rc_details || '—'} • Ins: ${c.vehicle_insurance_info || '—'}`);
+      if (c.collateral_type === 'property') detailLines.push(`Property: ${c.property_type || '—'} • Location: ${c.property_location || '—'} • ${c.property_description || ''}`);
+      if (c.ownership_evidence_notes) detailLines.push(`Ownership Evidence: ${c.ownership_evidence_notes}`);
+
+      document.getElementById('inspectColSummary').innerHTML = `
+        <div><strong>${LV.escapeHtml(c.title)}</strong> (${c.collateral_type.toUpperCase()}) • Borrower: ${LV.escapeHtml(c.borrower_name)} (${LV.escapeHtml(c.borrower_code)})</div>
+        ${detailLines.map((line) => `<div class="text-muted" style="font-size:12px;margin-top:4px;">${LV.escapeHtml(line)}</div>`).join('')}
+      `;
+
+      const mediaEl = document.getElementById('inspectColMedia');
+      const docs = Array.isArray(c.documents) ? c.documents : [];
+      const token = encodeURIComponent(LV.getToken());
+      if (docs.length === 0) {
+        mediaEl.innerHTML = `<div class="card text-muted" style="padding:14px;font-size:12.5px;border-style:dashed;">No asset photos or ownership documents attached for this collateral yet.</div>`;
+      } else {
+        mediaEl.innerHTML = `
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;">
+            ${docs.map((d) => {
+              const url = `/api/documents/${d.id}/file?token=${token}`;
+              const isImg = (d.mime_type || '').startsWith('image/');
+              const preview = isImg
+                ? `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${LV.escapeHtml(d.original_filename)}" style="width:100%;height:130px;object-fit:cover;border-radius:8px;border:1px solid var(--border);display:block;" /></a>`
+                : `<a href="${url}" target="_blank" rel="noopener" style="height:130px;border-radius:8px;border:1px solid var(--border);background:var(--surface-alt);display:flex;flex-direction:column;align-items:center;justify-content:center;text-decoration:none;color:var(--primary);gap:6px;"><i data-lucide="file-text" width="28" height="28"></i><span style="font-size:12px;font-weight:600;">Open PDF Document</span></a>`;
+              return `
+                <div class="card" style="padding:10px;">
+                  ${preview}
+                  <div class="mt-2" style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${LV.escapeHtml(d.original_filename)}">${LV.escapeHtml(d.original_filename)}</div>
+                  <div class="flex justify-between items-center mt-1" style="gap:4px;">
+                    <span class="text-muted" style="font-size:11px;text-transform:capitalize;">${LV.escapeHtml(d.document_type.replace(/_/g, ' '))}</span>
+                    ${LV.badge(d.verification_status)}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+        if (window.lucide) window.lucide.createIcons();
+      }
+
+      document.getElementById('inspectColModal').classList.add('open');
+    }
+
+    async function saveInspection(e) {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        const res = await LV.request(`/collateral/${f.collateral_id.value}/inspect`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            inspection_status: f.inspection_status.value,
+            appraised_value: f.appraised_value.value,
+            valuation_notes: f.valuation_notes.value,
+          }),
+        });
+        LV.toast(res.message, 'success');
+        document.getElementById('inspectColModal').classList.remove('open');
+        loadCollateral();
+      } catch (err) { LV.toast(err.message, 'error'); }
+    }
+  </script>
+</body>
+</html>

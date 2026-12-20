@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Notifications – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card mb-4" style="padding:16px 20px;">
+          <div class="flex justify-between items-center gap-3" style="flex-wrap:wrap;">
+            <select id="notifUnreadFilter" class="form-select" style="width:180px;">
+              <option value="">All Notifications</option>
+              <option value="true">Unread Only</option>
+              <option value="false">Read Only</option>
+            </select>
+            <button id="markAllReadBtn" class="btn btn-outline btn-sm">Mark All Read</button>
+          </div>
+        </div>
+        <div id="notificationsList"></div>
+      </main>
+    </div>
+  </div>
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/notifications.js"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => LVNotifications.init('borrower'));</script>
+</body>
+</html>

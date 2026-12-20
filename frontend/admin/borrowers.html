@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Borrowers – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card">
+          <div class="table-toolbar">
+            <div class="search-input-wrap">
+              <i data-lucide="search" width="16" height="16" class="search-input-icon"></i>
+              <input type="text" id="borrowerSearch" class="form-control" placeholder="Search name, code, mobile or email..." />
+            </div>
+            <select id="borrowerStatusFilter" class="form-select" style="width:180px;">
+              <option value="">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+              <option value="blocked">Blocked</option>
+            </select>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="sortable" data-sort="full_name">Borrower</th>
+                  <th>Contact</th>
+                  <th class="sortable" data-sort="monthly_income">Monthly Income</th>
+                  <th class="sortable" data-sort="active_loans_count">Active Loans</th>
+                  <th class="sortable" data-sort="total_principal_outstanding">Outstanding</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="borrowersTableBody"></tbody>
+            </table>
+          </div>
+          <div class="table-footer" id="borrowersPagination"></div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Borrower Detailed Profile Modal -->
+  <div class="modal-backdrop" id="borrowerProfileModal">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3>Borrower Detailed Profile &amp; Risk Analysis</h3>
+        <button class="btn btn-ghost btn-icon" id="closeProfileModal"><i data-lucide="x" width="18" height="18"></i></button>
+      </div>
+      <div class="modal-body" id="borrowerProfileContent"></div>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/borrowers.js"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => LVBorrowers.init());</script>
+</body>
+</html>

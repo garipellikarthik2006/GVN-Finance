@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Borrower Dashboard – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div id="borrowerAutoPayBanner"></div>
+        <div class="kpi-grid mb-4" id="borrowerKpiGrid"></div>
+
+        <div class="grid-2">
+          <section class="card">
+            <div class="card-header">
+              <div class="card-title">My Loan Applications</div>
+              <a href="/borrower/apply-loan.html" class="btn btn-primary btn-sm">New Application</a>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr><th>App ID</th><th>Purpose</th><th>Amount</th><th>Collateral</th><th>Status</th><th>Date</th></tr>
+                </thead>
+                <tbody id="borrowerAppsBody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <div class="card-title">Upcoming Repayment Schedule</div>
+              <a href="/borrower/my-loans.html" class="btn btn-ghost btn-sm">All Loans</a>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Loan ID</th><th>Installment</th><th>Due Date</th><th>Amount</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody id="borrowerSchedulesBody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/onlinePayments.js"></script>
+  <script src="/assets/js/dashboard.js"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => LVDashboard.initBorrowerDashboard());</script>
+</body>
+</html>

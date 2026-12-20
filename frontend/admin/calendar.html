@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Payment Calendar – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card mb-4" style="padding:14px 20px;">
+          <div class="flex gap-3 items-center" style="flex-wrap:wrap;font-size:12.5px;font-weight:600;">
+            <span>Legend:</span>
+            <span class="badge" style="background:#315CFD;color:#fff;">Interest Payment</span>
+            <span class="badge" style="background:#7C3AED;color:#fff;">Principal Repayment</span>
+            <span class="badge" style="background:#0EA5E9;color:#fff;">Installment</span>
+            <span class="badge" style="background:#16A34A;color:#fff;">Paid</span>
+            <span class="badge" style="background:#DC2626;color:#fff;">Overdue</span>
+            <span class="badge" style="background:#F59E0B;color:#101828;">Due Today / Partial</span>
+          </div>
+        </div>
+
+        <div class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Upcoming Repayments &amp; Advance Email Reminders</div>
+              <div class="card-subtitle">See who has to pay in the next days and send a formal reminder email with full customer &amp; amount details</div>
+            </div>
+            <div class="tabs-bar" id="calUpcomingTabs" style="border-bottom:none;padding-bottom:0;"></div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  <th>Loan &amp; Type</th>
+                  <th>Due Date</th>
+                  <th>Interest / Principal</th>
+                  <th>Total Due</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="calUpcomingBody">
+                <tr><td colspan="7" style="text-align:center;padding:22px;" class="text-muted">Loading upcoming schedules...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-body">
+            <div id="paymentCalendarEl"></div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Calendar Event Detail Modal -->
+  <div class="modal-backdrop" id="calendarEventModal">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>Scheduled Payment Details</h3>
+        <button class="btn btn-ghost btn-icon" id="closeCalModal"><i data-lucide="x" width="18" height="18"></i></button>
+      </div>
+      <div class="modal-body" id="calendarEventBody"></div>
+    </div>
+  </div>
+
+  <!-- Formal Reminder Email Preview & Send Modal -->
+  <div class="modal-backdrop" id="reminderEmailModal">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;">Send Formal Payment Reminder Email</h3>
+          <div class="text-muted" style="font-size:12px;" id="remEmailSub">Review exact customer &amp; amount details before sending</div>
+        </div>
+        <button class="btn btn-ghost btn-icon" id="closeRemEmailModal"><i data-lucide="x" width="18" height="18"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group mb-3">
+          <label class="form-label">Recipient &amp; Subject</label>
+          <div class="card" style="padding:12px 14px;background:var(--surface-alt);font-size:13px;">
+            <div><strong>To:</strong> <span id="remEmailTo">—</span></div>
+            <div class="mt-1"><strong>Subject:</strong> <span id="remEmailSubject">—</span></div>
+          </div>
+        </div>
+        <div class="form-group mb-3">
+          <label class="form-label">Optional Lender Note (included inside the formal email)</label>
+          <div class="flex gap-2">
+            <input type="text" id="remCustomNote" class="form-control" placeholder="e.g., Please share UPI screenshot once paid." />
+            <button type="button" id="remRefreshPreviewBtn" class="btn btn-outline btn-sm">Update Preview</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Formal Email Message Preview</label>
+          <pre id="remEmailPreviewText" class="card font-mono" style="padding:14px;background:var(--surface-alt);font-size:12px;max-height:290px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;margin:0;"></pre>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" id="cancelRemEmailBtn">Cancel</button>
+        <button type="button" class="btn btn-primary" id="confirmSendRemEmailBtn">
+          <i data-lucide="send" width="15" height="15"></i> Send Reminder Email
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/calendar.js"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => LVCalendar.init());</script>
+</body>
+</html>

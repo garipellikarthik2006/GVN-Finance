@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Profile – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div class="card" style="max-width:760px;">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Personal Profile &amp; Contact Information</div>
+              <div class="card-subtitle" id="profileBorrowerCode">Loading...</div>
+            </div>
+          </div>
+          <div class="card-body">
+            <form id="borrowerProfileForm" class="form-grid">
+              <div class="form-group"><label class="form-label">Full Name</label><input type="text" name="full_name" class="form-control" required /></div>
+              <div class="form-group"><label class="form-label">Mobile Number</label><input type="tel" name="mobile" class="form-control" required /></div>
+              <div class="form-group"><label class="form-label">Occupation</label><input type="text" name="occupation" class="form-control" required /></div>
+              <div class="form-group"><label class="form-label">Monthly Income (₹)</label><input type="number" name="monthly_income" class="form-control" min="0" required /></div>
+              <div class="form-group form-full"><label class="form-label">Residential Address</label><input type="text" name="residential_address" class="form-control" required /></div>
+              <div class="form-group"><label class="form-label">Emergency Contact Name</label><input type="text" name="emergency_contact_name" class="form-control" required /></div>
+              <div class="form-group"><label class="form-label">Emergency Contact Phone</label><input type="tel" name="emergency_contact_phone" class="form-control" required /></div>
+              <div class="form-full mt-2"><h4 style="font-size:14px;border-top:1px solid var(--border);padding-top:14px;">Bank Account &amp; UPI (For Receiving Approved Loan Funds)</h4></div>
+              <div class="form-group"><label class="form-label">Account Holder Name</label><input type="text" name="bank_account_holder" class="form-control" placeholder="As per bank passbook" /></div>
+              <div class="form-group"><label class="form-label">Bank Name</label><input type="text" name="bank_name" class="form-control" placeholder="e.g., HDFC Bank / SBI" /></div>
+              <div class="form-group"><label class="form-label">Bank Account Number</label><input type="text" name="bank_account_number" class="form-control" placeholder="Enter account number" /></div>
+              <div class="form-group"><label class="form-label">IFSC Code</label><input type="text" name="bank_ifsc" class="form-control" placeholder="e.g., HDFC0001234" /></div>
+              <div class="form-group form-full"><label class="form-label">UPI ID (Optional)</label><input type="text" name="upi_id" class="form-control" placeholder="e.g., yourname@okaxis" /></div>
+              <div class="form-full mt-2">
+                <button type="submit" class="btn btn-primary">Update Profile</button>
+              </div>
+            </form>
+          </div>
+        </div>
+        <div id="profileFaceScannerWrap" style="max-width:760px;" class="mt-4"></div>
+        <div id="profileAutoPayWrap" style="max-width:760px;" class="mt-4"></div>
+      </main>
+    </div>
+  </div>
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/onlinePayments.js"></script>
+  <script src="/assets/js/faceScanner.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      const user = LV.renderShell({ role: 'borrower', activeKey: 'profile', title: 'My Profile', subtitle: 'Keep your contact, income & emergency information up to date' });
+      if (!user) return;
+      const form = document.getElementById('borrowerProfileForm');
+
+      const scanner = new LVFaceScanner('profileFaceScannerWrap', {
+        onCaptured: async (blob) => {
+          try {
+            const fd = new FormData();
+            fd.append('face_photo', blob, 'face-scan.jpg');
+            const res = await LV.request(`/borrowers/${user.id}/face-photo`, { method: 'POST', body: fd });
+            LV.toast(res.message, 'success');
+          } catch (err) {
+            LV.toast(err.message, 'error');
+            throw err;
+          }
+        },
+      });
+
+      LVOnlinePay.renderAutoPayWidget('profileAutoPayWrap');
+
+      try {
+        const me = await LV.request('/auth/me');
+        const u = me.user;
+        if (u.has_face_photo) {
+          scanner.setExistingPhoto(`/api/borrowers/${u.id}/face-photo?token=${encodeURIComponent(LV.getToken())}&t=${Date.now()}`);
+        }
+        document.getElementById('profileBorrowerCode').textContent = `${u.borrower_code} • ${u.email}`;
+        form.full_name.value = u.full_name || '';
+        form.mobile.value = u.mobile || '';
+        form.occupation.value = u.occupation || '';
+        form.monthly_income.value = u.monthly_income || 0;
+        form.residential_address.value = u.residential_address || '';
+        form.emergency_contact_name.value = u.emergency_contact_name || '';
+        form.emergency_contact_phone.value = u.emergency_contact_phone || '';
+        form.bank_account_holder.value = u.bank_account_holder || u.full_name || '';
+        form.bank_name.value = u.bank_name || '';
+        form.bank_account_number.value = u.bank_account_number || '';
+        form.bank_ifsc.value = u.bank_ifsc || '';
+        form.upi_id.value = u.upi_id || '';
+      } catch (err) { LV.toast(err.message, 'error'); }
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          const payload = Object.fromEntries(new FormData(form).entries());
+          const res = await LV.request(`/borrowers/${user.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+          LV.toast(res.message, 'success');
+        } catch (err) { LV.toast(err.message, 'error'); }
+      });
+    });
+  </script>
+</body>
+</html>

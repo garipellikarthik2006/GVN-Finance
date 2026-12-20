@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Payments &amp; Ledger – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <div id="adminGatewayStatusCard" class="mb-4"></div>
+        <!-- Record Payment Card -->
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Record Repayment Transaction</div>
+              <div class="card-subtitle">Executed inside a MySQL ACID transaction with automatic balance recalculation &amp; PDF receipt</div>
+            </div>
+          </div>
+          <div class="card-body">
+            <form id="recordPaymentForm" class="form-grid-3">
+              <div class="form-group">
+                <label class="form-label">Active Loan <span class="req">*</span></label>
+                <select name="loan_id" id="payLoanSelect" class="form-select" required></select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Target Schedule (Optional)</label>
+                <select name="schedule_id" id="payScheduleSelect" class="form-select">
+                  <option value="">Auto-allocate FIFO (Oldest Due First)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Payment Amount (₹) <span class="req">*</span></label>
+                <input type="number" name="amount" id="payAmountInput" class="form-control" min="1" step="0.01" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Principal Component (Optional)</label>
+                <input type="number" name="principal_component" class="form-control" min="0" step="0.01" placeholder="Auto-allocated if blank" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Interest Component (Optional)</label>
+                <input type="number" name="interest_component" class="form-control" min="0" step="0.01" placeholder="Auto-allocated if blank" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Payment Method</label>
+                <select name="payment_method" class="form-select">
+                  <option value="upi">UPI</option>
+                  <option value="online_gateway">Online Gateway (Razorpay)</option>
+                  <option value="bank_transfer">Bank Transfer (NEFT/IMPS)</option>
+                  <option value="cash">Cash</option>
+                  <option value="cheque">Cheque</option>
+                  <option value="card">Card</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Reference Number</label>
+                <input type="text" name="reference_number" class="form-control" placeholder="UPI Ref / UTR #" />
+              </div>
+              <div class="form-group" style="grid-column: span 2;">
+                <label class="form-label">Notes / Description</label>
+                <input type="text" name="description" class="form-control" placeholder="e.g., Monthly interest received via GPay" />
+              </div>
+              <div class="form-full">
+                <button type="submit" class="btn btn-primary">Record Payment</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- Transaction Ledger -->
+        <section class="card">
+          <div class="table-toolbar">
+            <div class="search-input-wrap">
+              <i data-lucide="search" width="16" height="16" class="search-input-icon"></i>
+              <input type="text" id="txSearchInput" class="form-control" placeholder="Search TXN code, loan ID, reference or borrower..." />
+            </div>
+            <select id="txTypeFilter" class="form-select" style="width:200px;">
+              <option value="">All Transaction Types</option>
+              <option value="loan_disbursement">Loan Disbursement</option>
+              <option value="interest_received">Interest Received</option>
+              <option value="principal_repayment">Principal Repayment</option>
+              <option value="partial_payment">Partial Payment</option>
+              <option value="full_settlement">Full Settlement</option>
+              <option value="reversal">Reversal</option>
+            </select>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>TXN ID</th>
+                  <th>Loan ID</th>
+                  <th>Borrower</th>
+                  <th>Type</th>
+                  <th>Amount</th>
+                  <th>Principal / Interest</th>
+                  <th>Method</th>
+                  <th>Date</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="transactionsTableBody"></tbody>
+            </table>
+          </div>
+          <div class="table-footer" id="transactionsPagination"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/payments.js"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => LVPayments.init('admin'));</script>
+</body>
+</html>
