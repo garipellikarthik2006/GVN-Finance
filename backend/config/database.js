@@ -21,6 +21,7 @@ const dbConfig = {
   waitForConnections: true,
   connectionLimit: 15,
   queueLimit: 0,
+  connectTimeout: 15000,
   decimalNumbers: false, // Keep DECIMAL values exact / parse safely with roundMoney
   timezone: '+05:30',
   dateStrings: ['DATE'],

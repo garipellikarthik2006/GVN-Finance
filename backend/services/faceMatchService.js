@@ -6,26 +6,35 @@ let wasmBackend = null;
 let faceapi = null;
 let Jimp = null;
 let PDFParse = null;
+let faceDepsLoaded = false;
+let imageDepsLoaded = false;
 
-try {
-  tf = require('@tensorflow/tfjs');
-  wasmBackend = require('@tensorflow/tfjs-backend-wasm');
-  faceapi = require('@vladmandic/face-api/dist/face-api.node-wasm.js');
-} catch {
-  tf = null;
-  faceapi = null;
+function loadFaceDeps() {
+  if (faceDepsLoaded) return;
+  faceDepsLoaded = true;
+  try {
+    tf = require('@tensorflow/tfjs');
+    wasmBackend = require('@tensorflow/tfjs-backend-wasm');
+    faceapi = require('@vladmandic/face-api/dist/face-api.node-wasm.js');
+  } catch {
+    tf = null;
+    faceapi = null;
+  }
 }
 
-try {
-  ({ Jimp } = require('jimp'));
-} catch {
-  Jimp = null;
-}
-
-try {
-  ({ PDFParse } = require('pdf-parse'));
-} catch {
-  PDFParse = null;
+function loadImageDeps() {
+  if (imageDepsLoaded) return;
+  imageDepsLoaded = true;
+  try {
+    ({ Jimp } = require('jimp'));
+  } catch {
+    Jimp = null;
+  }
+  try {
+    ({ PDFParse } = require('pdf-parse'));
+  } catch {
+    PDFParse = null;
+  }
 }
 
 const MODEL_DIR = path.resolve(__dirname, '../../node_modules/@vladmandic/face-api/model');
@@ -38,6 +47,7 @@ let initPromise = null;
  * 68-point facial landmark, and 128-D ResNet face recognition models from disk.
  */
 async function ensureModelsLoaded() {
+  loadFaceDeps();
   if (!tf || !faceapi) {
     throw new Error('Server-side face recognition engine (@vladmandic/face-api) is not available.');
   }
@@ -96,6 +106,7 @@ function resizeJimpWithinBounds(img, maxDim = 1400) {
  * Loads one or more Jimp image frames from an image file or PDF document.
  */
 async function loadJimpFrames(filePath, mimeType = '') {
+  loadImageDeps();
   if (!Jimp) throw new Error('Jimp image decoder is unavailable.');
   if (!filePath || !fs.existsSync(filePath)) {
     throw new Error('Source image or document file not found.');

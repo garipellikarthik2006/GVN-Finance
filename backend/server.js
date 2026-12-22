@@ -5,7 +5,8 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
-const { testConnection } = require('./config/database');
+const { testConnection, query } = require('./config/database');
+const { initDatabase } = require('./database/init');
 const { ensureOnlinePaymentSchema } = require('./database/migratePayments');
 const { notFoundHandler, errorHandler } = require('./middleware/errorMiddleware');
 const { startReminderJob } = require('./jobs/reminderJob');
@@ -143,15 +144,24 @@ app.use(errorHandler);
 const PORT = Number(process.env.PORT || 5000);
 
 if (require.main === module) {
-  app.listen(PORT, async () => {
+  app.listen(PORT, '0.0.0.0', async () => {
     console.log(`GVN Finance Server running on http://localhost:${PORT}`);
     try {
       await testConnection();
       console.log('MySQL connection verified.');
+      try {
+        await query('SELECT 1 FROM admins LIMIT 1');
+      } catch (schemaErr) {
+        if (schemaErr?.code === 'ER_NO_SUCH_TABLE' || schemaErr?.code === 'ER_BAD_DB_ERROR') {
+          await initDatabase();
+        } else {
+          throw schemaErr;
+        }
+      }
       await ensureOnlinePaymentSchema();
       await startReminderJob();
     } catch (err) {
-      console.warn('MySQL not yet connected:', err.message);
+      console.warn('MySQL not yet connected:', err?.code || '', err?.message || err);
       console.warn('Run `npm run db:init` once MySQL is running and configured in .env.');
     }
   });

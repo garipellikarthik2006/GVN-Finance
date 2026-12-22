@@ -3,24 +3,45 @@ const fs = require('fs');
 const path = require('path');
 
 let Tesseract = null;
-try {
-  Tesseract = require('tesseract.js');
-} catch {
-  Tesseract = null;
+let tesseractLoaded = false;
+function getTesseract() {
+  if (!tesseractLoaded) {
+    tesseractLoaded = true;
+    try {
+      Tesseract = require('tesseract.js');
+    } catch {
+      Tesseract = null;
+    }
+  }
+  return Tesseract;
 }
 
 let Jimp = null;
-try {
-  ({ Jimp } = require('jimp'));
-} catch {
-  Jimp = null;
+let jimpLoaded = false;
+function getJimp() {
+  if (!jimpLoaded) {
+    jimpLoaded = true;
+    try {
+      ({ Jimp } = require('jimp'));
+    } catch {
+      Jimp = null;
+    }
+  }
+  return Jimp;
 }
 
 let PDFParse = null;
-try {
-  ({ PDFParse } = require('pdf-parse'));
-} catch {
-  PDFParse = null;
+let pdfParseLoaded = false;
+function getPdfParse() {
+  if (!pdfParseLoaded) {
+    pdfParseLoaded = true;
+    try {
+      ({ PDFParse } = require('pdf-parse'));
+    } catch {
+      PDFParse = null;
+    }
+  }
+  return PDFParse;
 }
 
 const TESS_CACHE_DIR = path.resolve(__dirname, '../.tessdata-cache');
@@ -214,9 +235,10 @@ function compareWithBorrower(ocrText, extracted, borrower, docType) {
  * Preprocess an image with Jimp (upscale/normalize/greyscale/contrast) to boost Tesseract accuracy.
  */
 async function preprocessImageBuffer(input) {
-  if (!Jimp) return input;
+  const JimpLib = getJimp();
+  if (!JimpLib) return input;
   try {
-    const img = await Jimp.read(input);
+    const img = await JimpLib.read(input);
     const w = img.bitmap?.width || img.width || 0;
     if (w > 0 && w < 1400) {
       img.resize({ w: 1600 });
@@ -235,10 +257,11 @@ async function preprocessImageBuffer(input) {
  * Run dual-pass Tesseract OCR on an image path or buffer.
  */
 async function runTesseractDualPass(input) {
-  if (!Tesseract) return { text: '', confidence: 0 };
+  const Tess = getTesseract();
+  if (!Tess) return { text: '', confidence: 0 };
 
   const prepared = await preprocessImageBuffer(input);
-  const worker = await Tesseract.createWorker('eng', 1, {
+  const worker = await Tess.createWorker('eng', 1, {
     cachePath: TESS_CACHE_DIR,
     logger: () => {},
   });
@@ -272,11 +295,12 @@ async function runTesseractDualPass(input) {
  * Extract text from PDFs using PDFParse, falling back to rendering pages & running Tesseract for scanned PDFs.
  */
 async function extractTextFromPdf(filePath, ocrEnabled) {
-  if (!PDFParse) {
+  const PdfParser = getPdfParse();
+  if (!PdfParser) {
     return { text: '', confidence: null };
   }
   const pdfBuffer = fs.readFileSync(filePath);
-  const parser = new PDFParse({ data: pdfBuffer });
+  const parser = new PdfParser({ data: pdfBuffer });
   try {
     const textRes = await parser.getText();
     const embedded = (textRes?.text || '').trim();
@@ -285,7 +309,7 @@ async function extractTextFromPdf(filePath, ocrEnabled) {
     }
 
     // Scanned image-only PDF fallback: render first 2 pages and run OCR
-    if (ocrEnabled && Tesseract) {
+    if (ocrEnabled && getTesseract()) {
       const shots = await parser.getScreenshot({ first: 2, scale: 2, imageBuffer: true });
       const parts = [];
       let totalConf = 0;
@@ -347,7 +371,7 @@ async function analyzeUploadedDocument({ filePath, mimeType, borrower, documentT
   const ocrEnabled = String(process.env.OCR_ENABLED || 'true').toLowerCase() !== 'false';
   const isImage = mimeType && mimeType.startsWith('image/');
 
-  if (ocrEnabled && Tesseract && isImage) {
+  if (ocrEnabled && getTesseract() && isImage) {
     try {
       const res = await runTesseractDualPass(filePath);
       ocrText = res.text;
