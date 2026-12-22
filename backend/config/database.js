@@ -4,7 +4,10 @@ require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 
 const dbHost = process.env.DB_HOST || 'localhost';
 const isLocalDb = ['localhost', '127.0.0.1', '::1'].includes(dbHost);
-const useSsl = String(process.env.DB_SSL || '').toLowerCase() === 'true';
+const isTiDbCloud = dbHost.includes('tidbcloud.com');
+const useSsl =
+  String(process.env.DB_SSL || '').toLowerCase() === 'true' ||
+  (isTiDbCloud && String(process.env.DB_SSL || '').toLowerCase() !== 'false');
 const allowPublicKeyRetrieval = process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL !== undefined
   ? String(process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL).toLowerCase() === 'true'
   : isLocalDb;
@@ -22,7 +25,12 @@ const dbConfig = {
   timezone: '+05:30',
   dateStrings: ['DATE'],
   ...(useSsl
-    ? { ssl: { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' } }
+    ? {
+        ssl: {
+          minVersion: 'TLSv1.2',
+          rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false',
+        },
+      }
     : {}),
   ...(allowPublicKeyRetrieval ? { allowPublicKeyRetrieval: true } : {}),
 };

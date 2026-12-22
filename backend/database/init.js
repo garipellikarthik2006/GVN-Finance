@@ -13,6 +13,10 @@ async function initDatabase() {
     : 'loanvault_db';
   const schemaSql = rawSql.replace(/\bloanvault_db\b/g, safeDbName);
 
+  console.log(
+    `Initializing MySQL at ${dbConfig.host}:${dbConfig.port}/${safeDbName} (SSL: ${dbConfig.ssl ? 'on' : 'off'})...`
+  );
+
   const connection = await mysql.createConnection({
     host: dbConfig.host,
     port: dbConfig.port,
@@ -40,7 +44,11 @@ if (require.main === module) {
       process.exit(0);
     })
     .catch((err) => {
-      console.error('Database initialization failed:', err.message);
+      const detail =
+        err?.message ||
+        (Array.isArray(err?.errors) && err.errors.map((e) => e.message || e.code).join('; ')) ||
+        String(err);
+      console.error('Database initialization failed:', err?.code || 'ERR', detail);
       process.exit(1);
     });
 }
