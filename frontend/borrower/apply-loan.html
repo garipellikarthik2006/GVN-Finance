@@ -30,7 +30,7 @@
               <div class="step-item" data-step-pill="5"><div class="step-circle">5</div><div class="step-label">Review &amp; Submit</div></div>
             </div>
 
-            <form id="wizardForm">
+            <form id="wizardForm" novalidate>
               <!-- STEP 1: PERSONAL INFORMATION -->
               <div id="wizardStep1">
                 <h3 class="mb-3" style="font-size:17px;">Step 1: Confirm Personal Information</h3>
@@ -53,7 +53,7 @@
               <div id="wizardStep2" class="hidden">
                 <h3 class="mb-3" style="font-size:17px;">Step 2: Loan Details</h3>
                 <div class="form-grid">
-                  <div class="form-group"><label class="form-label">Requested Amount (₹) <span class="req">*</span></label><input type="number" name="requested_amount" class="form-control" min="1000" step="500" placeholder="100000" required /></div>
+                  <div class="form-group"><label class="form-label">Requested Amount (₹) <span class="req">*</span></label><input type="number" name="requested_amount" class="form-control" min="100" step="any" placeholder="100000" required /></div>
                   <div class="form-group"><label class="form-label">Loan Purpose <span class="req">*</span></label><input type="text" name="loan_purpose" class="form-control" placeholder="e.g., Business working capital" required /></div>
                   <div class="form-group"><label class="form-label">Preferred Duration (Months) <span class="req">*</span></label><input type="number" name="preferred_duration_months" class="form-control" value="12" min="1" max="120" required /></div>
                   <div class="form-group"><label class="form-label">Proposed Monthly Interest Rate (%) <span class="req">*</span></label><input type="number" name="proposed_interest_rate" class="form-control" value="2.0" min="0.1" step="0.1" required /></div>
@@ -91,7 +91,7 @@
 
                 <div class="form-grid mb-3">
                   <div class="form-group"><label class="form-label">Collateral Title <span class="req">*</span></label><input type="text" name="collateral_title" class="form-control" placeholder="e.g., 22K Gold Necklace 35g" required /></div>
-                  <div class="form-group"><label class="form-label">Estimated Value (₹) <span class="req">*</span></label><input type="number" name="collateral_estimated_value" class="form-control" min="1" step="500" required /></div>
+                  <div class="form-group"><label class="form-label">Estimated Value (₹) <span class="req">*</span></label><input type="number" name="collateral_estimated_value" class="form-control" min="1" step="any" required /></div>
                 </div>
 
                 <!-- Gold Fields -->
