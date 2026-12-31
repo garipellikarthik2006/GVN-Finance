@@ -66,7 +66,6 @@ async function ensureModelsLoaded() {
 
       await Promise.all([
         faceapi.nets.ssdMobilenetv1.loadFromDisk(MODEL_DIR),
-        faceapi.nets.tinyFaceDetector.loadFromDisk(MODEL_DIR),
         faceapi.nets.faceLandmark68Net.loadFromDisk(MODEL_DIR),
         faceapi.nets.faceRecognitionNet.loadFromDisk(MODEL_DIR),
       ]);
@@ -76,6 +75,18 @@ async function ensureModelsLoaded() {
     });
   }
   return initPromise;
+}
+
+let tinyLoadPromise = null;
+async function ensureTinyFaceLoaded() {
+  if (!faceapi) return;
+  if (!tinyLoadPromise) {
+    tinyLoadPromise = faceapi.nets.tinyFaceDetector.loadFromDisk(MODEL_DIR).catch((err) => {
+      tinyLoadPromise = null;
+      throw err;
+    });
+  }
+  return tinyLoadPromise;
 }
 
 /**
@@ -92,7 +103,7 @@ function jimpToRgbTensor(img) {
   return tf.tensor3d(rgb, [height, width, 3], 'int32');
 }
 
-function resizeJimpWithinBounds(img, maxDim = 1400) {
+function resizeJimpWithinBounds(img, maxDim = 960) {
   const w = img.bitmap?.width || img.width || 0;
   const h = img.bitmap?.height || img.height || 0;
   if (w > maxDim || h > maxDim) {
@@ -120,12 +131,12 @@ async function loadJimpFrames(filePath, mimeType = '') {
     const pdfBuffer = fs.readFileSync(filePath);
     const parser = new PDFParse({ data: pdfBuffer });
     try {
-      const shots = await parser.getScreenshot({ first: 2, scale: 2.5, imageBuffer: true });
+      const shots = await parser.getScreenshot({ first: 2, scale: 1.5, imageBuffer: true });
       const frames = [];
       for (const page of shots?.pages || []) {
         if (page?.data) {
           const img = await Jimp.read(Buffer.from(page.data));
-          frames.push(resizeJimpWithinBounds(img, 1400));
+          frames.push(resizeJimpWithinBounds(img, 960));
         }
       }
       return frames;
@@ -135,7 +146,7 @@ async function loadJimpFrames(filePath, mimeType = '') {
   }
 
   const img = await Jimp.read(filePath);
-  return [resizeJimpWithinBounds(img, 1400)];
+  return [resizeJimpWithinBounds(img, 960)];
 }
 
 async function detectWithOptions(img, options) {
@@ -201,10 +212,11 @@ async function extractFaceVariants(filePath, mimeType = '', { isIdCard = false }
       // Upscale small ID card images and retry with TinyFaceDetector / SSD
       const w = frame.bitmap.width;
       const candidate = frame.clone();
-      if (w < 1000) candidate.resize({ w: 1200 });
+      if (w < 800) candidate.resize({ w: 960 });
       sourceFrame = candidate;
       detections = await detectWithOptions(candidate, ssdOpts);
       if (detections.length === 0) {
+        await ensureTinyFaceLoaded();
         detections = await detectWithOptions(candidate, tinyOpts);
       }
       // Handle rotated ID card photos (90 / 270 / 180 degrees)
@@ -213,6 +225,7 @@ async function extractFaceVariants(filePath, mimeType = '', { isIdCard = false }
           const rotated = candidate.clone().rotate(angle);
           detections = await detectWithOptions(rotated, ssdOpts);
           if (detections.length === 0) {
+            await ensureTinyFaceLoaded();
             detections = await detectWithOptions(rotated, tinyOpts);
           }
           if (detections.length > 0) {
@@ -222,6 +235,7 @@ async function extractFaceVariants(filePath, mimeType = '', { isIdCard = false }
         }
       }
     } else if (detections.length === 0) {
+      await ensureTinyFaceLoaded();
       detections = await detectWithOptions(frame, tinyOpts);
     }
 

@@ -240,10 +240,10 @@ async function preprocessImageBuffer(input) {
   try {
     const img = await JimpLib.read(input);
     const w = img.bitmap?.width || img.width || 0;
-    if (w > 0 && w < 1400) {
-      img.resize({ w: 1600 });
-    } else if (w > 2600) {
-      img.resize({ w: 2200 });
+    if (w > 0 && w < 900) {
+      img.resize({ w: 1050 });
+    } else if (w > 1500) {
+      img.resize({ w: 1400 });
     }
     img.greyscale().normalize().contrast(0.35);
     return await img.getBuffer('image/png');
@@ -308,9 +308,9 @@ async function extractTextFromPdf(filePath, ocrEnabled) {
       return { text: embedded, confidence: 100 };
     }
 
-    // Scanned image-only PDF fallback: render first 2 pages and run OCR
+    // Scanned image-only PDF fallback: render page-by-page at modest scale to stay within 512 MB RAM
     if (ocrEnabled && getTesseract()) {
-      const shots = await parser.getScreenshot({ first: 2, scale: 2, imageBuffer: true });
+      const shots = await parser.getScreenshot({ first: 2, scale: 1.5, imageBuffer: true });
       const parts = [];
       let totalConf = 0;
       let count = 0;
@@ -320,6 +320,7 @@ async function extractTextFromPdf(filePath, ocrEnabled) {
           if (ocr.text) parts.push(ocr.text);
           totalConf += ocr.confidence;
           count += 1;
+          if (ocr.text && ocr.text.length >= 120) break;
         }
       }
       return {

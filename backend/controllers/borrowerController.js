@@ -3,7 +3,7 @@ const path = require('path');
 const { query, withTransaction } = require('../config/database');
 const borrowerModel = require('../models/borrowerModel');
 const riskService = require('../services/riskService');
-const faceMatchService = require('../services/faceMatchService');
+const { runHeavyJob } = require('../services/heavyJobRunner');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
 const { logAudit } = require('../utils/auditLogger');
 const { isPathInsideDir, normalizeIdNumber, getClientIp, isLoopbackIp, maskIdNumber } = require('../utils/securityConfig');
@@ -317,7 +317,7 @@ async function executeBorrowerFaceMatch(borrowerId, { documentId = null, applica
   }
   const idDoc = docRows[0];
 
-  const faceMatch = await faceMatchService.compareSelfieWithIdDocument({
+  const faceMatch = await runHeavyJob('compareSelfieWithIdDocument', {
     selfiePath: path.resolve(borrower.face_photo_path),
     selfieMime: 'image/jpeg',
     documentPath: path.resolve(idDoc.file_path),
@@ -406,7 +406,10 @@ const uploadBorrowerFacePhoto = asyncHandler(async (req, res) => {
     throw new AppError(sigCheck.reason, 400);
   }
 
-  const faceCheck = await faceMatchService.verifySelfiePresence(req.file.path, req.file.mimetype);
+  const faceCheck = await runHeavyJob('verifySelfiePresence', {
+    filePath: req.file.path,
+    mimeType: req.file.mimetype,
+  });
   if (!faceCheck.valid) {
     if (fs.existsSync(req.file.path)) {
       try { fs.unlinkSync(req.file.path); } catch { /* ignore */ }

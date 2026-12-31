@@ -2,8 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { query } = require('../config/database');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
-const { analyzeUploadedDocument } = require('../services/verificationService');
-const faceMatchService = require('../services/faceMatchService');
+const { runHeavyJob } = require('../services/heavyJobRunner');
 const { logAudit } = require('../utils/auditLogger');
 const { sanitizeString } = require('../utils/validator');
 const { isPathInsideDir } = require('../utils/securityConfig');
@@ -93,7 +92,7 @@ const uploadDocumentHandler = asyncHandler(async (req, res) => {
     throw new AppError('Borrower not found.', 404);
   }
 
-  const analysis = await analyzeUploadedDocument({
+  const analysis = await runHeavyJob('analyzeUploadedDocument', {
     filePath: req.file.path,
     mimeType: req.file.mimetype,
     borrower,
@@ -104,7 +103,7 @@ const uploadDocumentHandler = asyncHandler(async (req, res) => {
   let faceMatch = null;
   if (docType === 'identity_proof' && borrower.face_photo_path && fs.existsSync(path.resolve(borrower.face_photo_path))) {
     try {
-      faceMatch = await faceMatchService.compareSelfieWithIdDocument({
+      faceMatch = await runHeavyJob('compareSelfieWithIdDocument', {
         selfiePath: path.resolve(borrower.face_photo_path),
         selfieMime: 'image/jpeg',
         documentPath: path.resolve(req.file.path),
@@ -393,7 +392,7 @@ const rescanDocument = asyncHandler(async (req, res) => {
   }
 
   const [borrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [doc.borrower_id]);
-  const analysis = await analyzeUploadedDocument({
+  const analysis = await runHeavyJob('analyzeUploadedDocument', {
     filePath: resolved,
     mimeType: doc.mime_type,
     borrower,
@@ -403,7 +402,7 @@ const rescanDocument = asyncHandler(async (req, res) => {
   let faceMatch = null;
   if (doc.document_type === 'identity_proof' && borrower?.face_photo_path && fs.existsSync(path.resolve(borrower.face_photo_path))) {
     try {
-      faceMatch = await faceMatchService.compareSelfieWithIdDocument({
+      faceMatch = await runHeavyJob('compareSelfieWithIdDocument', {
         selfiePath: path.resolve(borrower.face_photo_path),
         selfieMime: 'image/jpeg',
         documentPath: resolved,

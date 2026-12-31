@@ -7,6 +7,7 @@ const MAX_FAILED_IP_ATTEMPTS = 12;
 const IP_AUTOBLOCK_MINUTES = 30;
 const BLOCKED_CACHE_TTL_MS = 15 * 1000;
 const FLUSH_INTERVAL_MS = 8 * 1000;
+const MAX_TRACKED_IPS = 2000;
 
 let blockedCache = new Map(); // ip -> { reason, expires_at, source }
 let blockedCacheLoadedAt = 0;
@@ -160,8 +161,22 @@ function recordIpHit(req, { failedLogin = false, authSuccess = false, actorRole 
 }
 
 async function flushIpActivity() {
+  // Prune expired sliding-window entries and cap in-memory maps against unbounded growth
+  const cutoff = Date.now() - 15 * 60 * 1000;
+  for (const [ip, list] of ipFailedWindow.entries()) {
+    const recent = list.filter((t) => t > cutoff);
+    if (recent.length === 0) ipFailedWindow.delete(ip);
+    else ipFailedWindow.set(ip, recent);
+  }
+  while (ipFailedWindow.size > MAX_TRACKED_IPS) {
+    ipFailedWindow.delete(ipFailedWindow.keys().next().value);
+  }
+  while (ipAccountsSeen.size > MAX_TRACKED_IPS) {
+    ipAccountsSeen.delete(ipAccountsSeen.keys().next().value);
+  }
+
   if (pendingIpStats.size === 0) return;
-  const snapshot = [...pendingIpStats.entries()];
+  const snapshot = [...pendingIpStats.entries()].slice(0, MAX_TRACKED_IPS);
   pendingIpStats.clear();
 
   for (const [ip, s] of snapshot) {

@@ -11,8 +11,8 @@ const { getJwtSecret, getClientIp, isLoopbackIp, normalizeIdNumber } = require('
 const { verifyAadhaarProfileMatch } = require('../utils/aadhaarVerifier');
 const securityService = require('../services/securityService');
 const verificationService = require('../services/verificationService');
+const { runHeavyJob } = require('../services/heavyJobRunner');
 const { verifyUploadedFileSignature, PRIVATE_UPLOAD_DIR } = require('../middleware/uploadMiddleware');
-const faceMatchService = require('../services/faceMatchService');
 const {
   sanitizeString,
   isValidEmail,
@@ -215,45 +215,22 @@ const verifyAadhaarAndSendOtp = asyncHandler(async (req, res) => {
       throw new AppError('This Aadhaar card file has already been used by another account.', 409);
     }
 
-    // Optional live selfie verification & biometric match against uploaded Aadhaar card portrait
-    let selfieConfidence = null;
-    let faceMatch = null;
-    if (faceFile) {
-      const faceCheck = await faceMatchService.verifySelfiePresence(faceFile.path, faceFile.mimetype);
-      if (!faceCheck.valid) {
-        cleanupFiles();
-        throw new AppError(faceCheck.reason, 400);
-      }
-      selfieConfidence = faceCheck.confidence;
-      try {
-        faceMatch = await faceMatchService.compareSelfieWithIdDocument({
-          selfiePath: path.resolve(faceFile.path),
-          selfieMime: faceFile.mimetype,
-          documentPath: path.resolve(aadhaarFile.path),
-          documentMime: aadhaarFile.mimetype,
-          documentName: aadhaarFile.originalname.slice(0, 255),
-        });
-      } catch (err) {
-        console.warn('Registration face match skipped:', err.message);
-      }
-    }
-
-    // Extract text from Aadhaar card (PDF embedded text / scanned PDF / image OCR)
+    // 1. Extract text from Aadhaar card FIRST inside an isolated worker (exits immediately to free WASM RAM)
     let ocrText = '';
     let ocrConfidence = null;
     const ocrEnabled = String(process.env.OCR_ENABLED || 'true').toLowerCase() !== 'false';
-    if (aadhaarFile.mimetype === 'application/pdf') {
-      const pdfRes = await verificationService.extractTextFromPdf(aadhaarFile.path, ocrEnabled);
-      ocrText = pdfRes.text;
-      ocrConfidence = pdfRes.confidence;
-    } else if (ocrEnabled) {
-      const ocrRes = await verificationService.runTesseractDualPass(aadhaarFile.path);
-      ocrText = ocrRes.text;
-      ocrConfidence = ocrRes.confidence;
-    }
+    const ocrRes = await runHeavyJob('extractRegistrationAadhaarText', {
+      filePath: aadhaarFile.path,
+      mimeType: aadhaarFile.mimetype,
+      ocrEnabled,
+    });
+    ocrText = ocrRes?.text || '';
+    ocrConfidence = ocrRes?.confidence ?? null;
 
     const extractedData = verificationService.extractStructuredFields(ocrText, ocrConfidence);
-    const verification = verifyAadhaarProfileMatch({
+
+    // First verify text/checksum/tamper BEFORE spawning TensorFlow/face-api (saves ~220 MB RAM on invalid cards)
+    const preVerification = verifyAadhaarProfileMatch({
       ocrText,
       extractedData,
       enteredProfile: {
@@ -264,25 +241,81 @@ const verifyAadhaarAndSendOtp = asyncHandler(async (req, res) => {
       },
       filePath: aadhaarFile.path,
       mimeType: aadhaarFile.mimetype,
-      faceMatch,
+      faceMatch: null,
     });
+
+    if (!preVerification.passed) {
+      cleanupFiles();
+      const eventType = preVerification.tamper_flags?.length
+        ? 'AADHAAR_TAMPER_DETECTED'
+        : 'AADHAAR_VERIFICATION_FAILED';
+      securityService.logSecurityEvent({
+        eventType,
+        severity: preVerification.tamper_flags?.length ? 'critical' : 'high',
+        actorRole: 'anonymous',
+        identifier: email,
+        req,
+        details: {
+          failures: preVerification.failures,
+          tamper_flags: preVerification.tamper_flags,
+          ocr_confidence: preVerification.extracted.ocr_confidence,
+        },
+      }).catch(() => {});
+
+      throw new AppError(
+        `Aadhaar verification failed: ${preVerification.failures[0]}`,
+        400,
+        { verification: preVerification }
+      );
+    }
+
+    // 2. Run biometric selfie vs. Aadhaar portrait match in a separate isolated worker (zero overlap with OCR)
+    let selfieConfidence = null;
+    let faceMatch = null;
+    if (faceFile) {
+      try {
+        faceMatch = await runHeavyJob('compareSelfieWithIdDocument', {
+          selfiePath: path.resolve(faceFile.path),
+          selfieMime: faceFile.mimetype,
+          documentPath: path.resolve(aadhaarFile.path),
+          documentMime: aadhaarFile.mimetype,
+          documentName: aadhaarFile.originalname.slice(0, 255),
+        });
+        selfieConfidence = faceMatch?.selfie_confidence ?? null;
+      } catch (err) {
+        console.warn('Registration face match skipped:', err.message);
+      }
+    }
+
+    const verification = faceMatch
+      ? verifyAadhaarProfileMatch({
+          ocrText,
+          extractedData,
+          enteredProfile: {
+            full_name: fullName,
+            dob,
+            id_number: normalizedId,
+            email,
+          },
+          filePath: aadhaarFile.path,
+          mimeType: aadhaarFile.mimetype,
+          faceMatch,
+        })
+      : preVerification;
 
     if (!verification.passed) {
       cleanupFiles();
-      const eventType = verification.tamper_flags?.length
-        ? 'AADHAAR_TAMPER_DETECTED'
-        : faceMatch?.status === 'Mismatch'
-          ? 'AADHAAR_FACE_MISMATCH'
-          : 'AADHAAR_VERIFICATION_FAILED';
+      const eventType = faceMatch?.status === 'Mismatch'
+        ? 'AADHAAR_FACE_MISMATCH'
+        : 'AADHAAR_VERIFICATION_FAILED';
       securityService.logSecurityEvent({
         eventType,
-        severity: verification.tamper_flags?.length || faceMatch?.status === 'Mismatch' ? 'critical' : 'high',
+        severity: 'critical',
         actorRole: 'anonymous',
         identifier: email,
         req,
         details: {
           failures: verification.failures,
-          tamper_flags: verification.tamper_flags,
           ocr_confidence: verification.extracted.ocr_confidence,
         },
       }).catch(() => {});
