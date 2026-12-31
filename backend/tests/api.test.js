@@ -69,6 +69,8 @@ test('HTTP layer: serves frontend pages, protects private APIs with 401, and ret
     assert.equal(faceMatchUnauth.status, 401, 'Expected 401 for unauthenticated POST /api/borrowers/1/face-match');
     const remEmailUnauth = await fetch(`${baseUrl}/api/reminders/schedule/1/email`, { method: 'POST' });
     assert.equal(remEmailUnauth.status, 401, 'Expected 401 for unauthenticated POST /api/reminders/schedule/1/email');
+    const delBrwUnauth = await fetch(`${baseUrl}/api/borrowers/1`, { method: 'DELETE' });
+    assert.equal(delBrwUnauth.status, 401, 'Expected 401 for unauthenticated DELETE /api/borrowers/1');
 
     // 4. Unknown API route returns JSON 404
     const notFoundRes = await fetch(`${baseUrl}/api/nonexistent-endpoint`);

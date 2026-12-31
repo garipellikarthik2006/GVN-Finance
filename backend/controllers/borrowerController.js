@@ -1,12 +1,12 @@
 const fs = require('fs');
 const path = require('path');
-const { query } = require('../config/database');
+const { query, withTransaction } = require('../config/database');
 const borrowerModel = require('../models/borrowerModel');
 const riskService = require('../services/riskService');
 const faceMatchService = require('../services/faceMatchService');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
 const { logAudit } = require('../utils/auditLogger');
-const { isPathInsideDir, normalizeIdNumber } = require('../utils/securityConfig');
+const { isPathInsideDir, normalizeIdNumber, getClientIp, isLoopbackIp, maskIdNumber } = require('../utils/securityConfig');
 const { verifyUploadedFileSignature, PRIVATE_UPLOAD_DIR } = require('../middleware/uploadMiddleware');
 const securityService = require('../services/securityService');
 const { sanitizeString, isValidPhone, normalizePhone, validateIdNumber, assertNonNegativeNumber } = require('../utils/validator');
@@ -473,11 +473,164 @@ const runBorrowerFaceMatch = asyncHandler(async (req, res) => {
   });
 });
 
+// DELETE /api/borrowers/:id (Admin permanently removes a fake/fraudulent borrower account with no ledger history)
+const deleteBorrowerAccount = asyncHandler(async (req, res) => {
+  const borrowerId = Number(req.params.id);
+  if (!Number.isInteger(borrowerId) || borrowerId <= 0) {
+    throw new AppError('Invalid borrower ID.', 400);
+  }
+
+  const reason = sanitizeString(req.body?.reason || 'Removed by admin as fake/fraudulent account', 500);
+  if (reason.length < 5) {
+    throw new AppError('Please provide a reason (at least 5 characters) for removing this account.', 400);
+  }
+  const shouldBlockIp = Boolean(req.body?.block_ip);
+
+  const rows = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
+  if (rows.length === 0) {
+    throw new AppError('Borrower account not found.', 404);
+  }
+  const borrower = rows[0];
+
+  // Protect financial & audit integrity: cannot permanently erase borrowers with loans or transactions
+  const [loanCountRows, txCountRows, docRows] = await Promise.all([
+    query('SELECT COUNT(*) AS cnt FROM loans WHERE borrower_id = ?', [borrowerId]),
+    query('SELECT COUNT(*) AS cnt FROM transactions WHERE borrower_id = ?', [borrowerId]),
+    query('SELECT file_path FROM borrower_documents WHERE borrower_id = ?', [borrowerId]),
+  ]);
+
+  const loanCount = Number(loanCountRows[0]?.cnt || 0);
+  const txCount = Number(txCountRows[0]?.cnt || 0);
+  if (loanCount > 0 || txCount > 0) {
+    throw new AppError(
+      `Cannot permanently remove ${borrower.full_name} because ${loanCount} loan(s) and ${txCount} financial transaction(s) exist in the ledger. Set their status to "Blocked" instead to lock them out while preserving accounting records.`,
+      409,
+      { loan_count: loanCount, transaction_count: txCount }
+    );
+  }
+
+  const filesToDelete = [];
+  if (borrower.face_photo_path) filesToDelete.push(borrower.face_photo_path);
+  for (const d of docRows) {
+    if (d.file_path) filesToDelete.push(d.file_path);
+  }
+
+  const candidateIps = [];
+  const adminIp = getClientIp(req);
+  if (shouldBlockIp) {
+    for (const ip of [borrower.registration_ip, borrower.last_login_ip]) {
+      if (ip && !isLoopbackIp(ip) && ip !== adminIp && !candidateIps.includes(ip)) {
+        candidateIps.push(ip);
+      }
+    }
+  }
+
+  await withTransaction(async (conn) => {
+    await logAudit({
+      actorRole: 'admin',
+      actorId: req.user.id,
+      action: 'FAKE_ACCOUNT_DELETED',
+      entityType: 'borrower',
+      entityId: borrowerId,
+      details: {
+        borrower_code: borrower.borrower_code,
+        full_name: borrower.full_name,
+        email: borrower.email,
+        mobile: borrower.mobile,
+        id_type: borrower.id_type,
+        id_number_masked: maskIdNumber(borrower.id_number),
+        registration_ip: borrower.registration_ip || null,
+        last_login_ip: borrower.last_login_ip || null,
+        reason,
+        block_ip_requested: shouldBlockIp,
+        blocked_ips: candidateIps,
+      },
+      req,
+    }, conn);
+
+    await conn.execute(
+      "DELETE FROM notifications WHERE recipient_role = 'borrower' AND recipient_id = ?",
+      [borrowerId]
+    );
+
+    const normalizedId = normalizeIdNumber(borrower.id_number);
+    await conn.execute(
+      'DELETE FROM registration_verifications WHERE email = ? OR mobile = ? OR id_number_norm = ?',
+      [borrower.email, borrower.mobile, normalizedId]
+    ).catch(() => {});
+
+    await conn.execute('DELETE FROM borrowers WHERE id = ?', [borrowerId]);
+  });
+
+  // Remove private uploaded KYC documents & selfie safely after transaction commits
+  let removedFiles = 0;
+  for (const filePath of filesToDelete) {
+    try {
+      const resolved = path.resolve(filePath);
+      if (isPathInsideDir(resolved, PRIVATE_UPLOAD_DIR) && fs.existsSync(resolved)) {
+        fs.unlinkSync(resolved);
+        removedFiles += 1;
+      }
+    } catch {
+      // Non-fatal cleanup warning
+    }
+  }
+
+  // Optionally block associated IP addresses from re-registering
+  const blockedIps = [];
+  for (const ip of candidateIps) {
+    try {
+      await securityService.blockIp({
+        ipAddress: ip,
+        reason: `Fake account removed (${borrower.borrower_code}): ${reason}`,
+        blockedBy: req.user.id,
+        source: 'manual',
+      });
+      blockedIps.push(ip);
+    } catch {
+      // Non-fatal IP block error
+    }
+  }
+
+  await securityService.logSecurityEvent({
+    eventType: 'FAKE_ACCOUNT_DELETED',
+    severity: 'high',
+    actorRole: 'admin',
+    actorId: req.user.id,
+    identifier: borrower.email,
+    req,
+    details: {
+      borrower_id: borrowerId,
+      borrower_code: borrower.borrower_code,
+      full_name: borrower.full_name,
+      id_number_masked: maskIdNumber(borrower.id_number),
+      reason,
+      files_removed: removedFiles,
+      blocked_ips: blockedIps,
+    },
+  });
+
+  res.json({
+    success: true,
+    message: blockedIps.length
+      ? `Removed fake account ${borrower.full_name} (${borrower.borrower_code}) and blocked IP: ${blockedIps.join(', ')}.`
+      : `Removed fake account ${borrower.full_name} (${borrower.borrower_code}).`,
+    deleted: {
+      id: borrowerId,
+      borrower_code: borrower.borrower_code,
+      full_name: borrower.full_name,
+      files_removed: removedFiles,
+      blocked_ips: blockedIps,
+    },
+  });
+});
+
 module.exports = {
   listBorrowers,
   getBorrowerProfile,
   updateBorrowerProfile,
   updateBorrowerStatus,
+  deleteBorrowerAccount,
   getBorrowerRisk,
   getFacePhoto,
   uploadBorrowerFacePhoto,

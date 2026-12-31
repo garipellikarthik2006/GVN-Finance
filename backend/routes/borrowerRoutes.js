@@ -15,6 +15,7 @@ router.get('/:id/face-photo', requireAdminOrSelfBorrower('id'), borrowerControll
 router.post('/:id/face-photo', requireAdminOrSelfBorrower('id'), uploadFacePhoto.single('face_photo'), borrowerController.uploadBorrowerFacePhoto);
 router.post('/:id/face-match', requireRole('admin'), borrowerController.runBorrowerFaceMatch);
 router.patch('/:id/status', requireRole('admin'), borrowerController.updateBorrowerStatus);
+router.delete('/:id', requireRole('admin'), borrowerController.deleteBorrowerAccount);
 router.get('/:id/risk', requireRole('admin'), borrowerController.getBorrowerRisk);
 
 module.exports = router;

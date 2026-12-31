@@ -123,6 +123,7 @@ const LVBorrowers = {
           <div class="flex gap-2">
             <button class="btn btn-outline btn-sm" onclick="LVBorrowers.openProfile(${b.id})">View Profile</button>
             <a href="${LV.formatTelHref(b.mobile)}" class="btn btn-ghost btn-sm" title="Call"><i data-lucide="phone" width="14" height="14"></i></a>
+            <button class="btn btn-danger btn-sm" title="Remove fake account" onclick="LVBorrowers.confirmRemove(${b.id})"><i data-lucide="trash-2" width="14" height="14"></i></button>
           </div>
         </td>
       </tr>
@@ -164,13 +165,16 @@ const LVBorrowers = {
               <p class="text-muted" style="font-size:13px;">${LV.escapeHtml(p.occupation)} • Income: ${LV.formatINR(p.monthly_income)}/mo • ID: ${LV.escapeHtml(p.id_type.toUpperCase())} (${LV.escapeHtml(p.id_number)})</p>
             </div>
           </div>
-          <div class="flex gap-2 items-center">
+          <div class="flex gap-2 items-center" style="flex-wrap:wrap;">
             ${risk ? LV.badge(risk.risk_level) : ''}
             <select class="form-select" style="width:auto;" onchange="LVBorrowers.changeStatus(${p.id}, this.value)">
               <option value="active" ${p.status === 'active' ? 'selected' : ''}>Active</option>
               <option value="inactive" ${p.status === 'inactive' ? 'selected' : ''}>Inactive</option>
               <option value="blocked" ${p.status === 'blocked' ? 'selected' : ''}>Blocked</option>
             </select>
+            <button type="button" class="btn btn-danger btn-sm" onclick="LVBorrowers.confirmRemove(${p.id}, { closeProfile: true })">
+              Remove Fake Account
+            </button>
           </div>
         </div>
 
@@ -267,6 +271,69 @@ const LVBorrowers = {
         body: JSON.stringify({ status }),
       });
       LV.toast(`Borrower status updated to ${status}`, 'success');
+      this.load();
+    } catch (err) {
+      LV.toast(err.message, 'error');
+    }
+  },
+
+  async confirmRemove(id, { closeProfile = false } = {}) {
+    const b = this.rows.find((r) => Number(r.id) === Number(id)) || { id, full_name: `Borrower #${id}`, borrower_code: '', email: '' };
+    const safeName = LV.escapeHtml(b.full_name || `Borrower #${id}`);
+    const safeCode = LV.escapeHtml(b.borrower_code || '');
+    const safeEmail = LV.escapeHtml(b.email || '');
+    const candidateIp = b.registration_ip || b.last_login_ip || '';
+    const canBlockIp = Boolean(candidateIp && !['127.0.0.1', '::1', 'localhost'].includes(candidateIp));
+
+    let reason = 'Fake / fraudulent borrower account';
+    let blockIp = false;
+
+    if (window.Swal) {
+      const res = await window.Swal.fire({
+        title: 'Remove Fake User Account?',
+        html: `
+          <div style="text-align:left;font-size:13px;line-height:1.55;">
+            <p style="margin:0 0 10px;">Permanently delete <strong>${safeName}</strong>${safeCode ? ` (${safeCode})` : ''}${safeEmail ? ` • ${safeEmail}` : ''} and their pending applications/KYC uploads.</p>
+            <p class="text-muted" style="font-size:12px;margin:0 0 12px;">Accounts with existing loans or financial transactions cannot be deleted — set them to <strong>Blocked</strong> instead to protect accounting records.</p>
+            <label style="display:block;font-weight:600;margin-bottom:4px;">Reason for removal (min 5 chars)</label>
+            <input id="swalRemoveReason" class="swal2-input" style="margin:0 0 10px;width:100%;font-size:13px;" value="Fake / fraudulent identity" placeholder="e.g., Fake Aadhaar / impostor account" />
+            ${canBlockIp ? `<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;cursor:pointer;margin-top:6px;"><input type="checkbox" id="swalBlockIp" checked /> <span>Also block IP <strong>${LV.escapeHtml(candidateIp)}</strong> from re-registering</span></label>` : ''}
+          </div>
+        `,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#DC2626',
+        confirmButtonText: 'Permanently Remove',
+        cancelButtonText: 'Cancel',
+        preConfirm: () => {
+          const val = String(document.getElementById('swalRemoveReason')?.value || '').trim();
+          if (val.length < 5) {
+            window.Swal.showValidationMessage('Please enter a removal reason (at least 5 characters).');
+            return false;
+          }
+          return {
+            reason: val,
+            block_ip: Boolean(document.getElementById('swalBlockIp')?.checked),
+          };
+        },
+      });
+      if (!res.isConfirmed || !res.value) return;
+      reason = res.value.reason;
+      blockIp = res.value.block_ip;
+    } else {
+      const ok = window.confirm(`Permanently remove ${b.full_name} (${b.borrower_code}) as a fake account?`);
+      if (!ok) return;
+    }
+
+    try {
+      const res = await LV.request(`/borrowers/${id}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ reason, block_ip: blockIp }),
+      });
+      LV.toast(res.message, 'success');
+      if (closeProfile) {
+        document.getElementById('borrowerProfileModal')?.classList.remove('open');
+      }
       this.load();
     } catch (err) {
       LV.toast(err.message, 'error');

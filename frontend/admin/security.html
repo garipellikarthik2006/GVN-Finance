@@ -307,6 +307,7 @@
               ${b.is_locked ? `<button class="btn btn-outline btn-sm" onclick="unlockBorrower(${b.id})">Unlock</button>` : ''}
               ${b.kyc_risk_flag ? `<button class="btn btn-outline btn-sm" onclick="clearBorrowerFlag(${b.id})">Clear Flag</button>` : ''}
               <button class="btn btn-warning btn-sm" onclick="revokeSessions(${b.id})">Revoke Sessions</button>
+              <button class="btn btn-danger btn-sm" onclick="removeFakeBorrower(${b.id})">Remove</button>
             </div>
           </td>
         </tr>
@@ -411,6 +412,54 @@
       if (!ok) return;
       try {
         const res = await LV.request(`/security/borrowers/${id}/revoke-sessions`, { method: 'POST' });
+        LV.toast(res.message, 'success');
+        loadAllSecurity();
+      } catch (err) {
+        LV.toast(err.message, 'error');
+      }
+    }
+
+    async function removeFakeBorrower(id) {
+      let reason = 'Fake / fraudulent account removed from Security Center';
+      let blockIp = true;
+      if (window.Swal) {
+        const res = await window.Swal.fire({
+          title: 'Remove Fake Account?',
+          html: `
+            <div style="text-align:left;font-size:13px;">
+              <p style="margin:0 0 8px;">Permanently delete this flagged account and its pending applications/KYC files (blocked if loans/transactions exist).</p>
+              <label style="display:block;font-weight:600;margin-bottom:4px;">Removal reason</label>
+              <input id="secRemoveReason" class="swal2-input" style="margin:0 0 10px;width:100%;font-size:13px;" value="Fake / fraudulent identity" />
+              <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;cursor:pointer;">
+                <input type="checkbox" id="secBlockIp" checked />
+                <span>Also block non-local registration/login IP</span>
+              </label>
+            </div>
+          `,
+          icon: 'warning',
+          showCancelButton: true,
+          confirmButtonColor: '#DC2626',
+          confirmButtonText: 'Permanently Remove',
+          preConfirm: () => {
+            const val = String(document.getElementById('secRemoveReason')?.value || '').trim();
+            if (val.length < 5) {
+              window.Swal.showValidationMessage('Please enter at least 5 characters.');
+              return false;
+            }
+            return { reason: val, block_ip: Boolean(document.getElementById('secBlockIp')?.checked) };
+          },
+        });
+        if (!res.isConfirmed || !res.value) return;
+        reason = res.value.reason;
+        blockIp = res.value.block_ip;
+      } else if (!window.confirm('Permanently remove this fake borrower account?')) {
+        return;
+      }
+      try {
+        const res = await LV.request(`/borrowers/${id}`, {
+          method: 'DELETE',
+          body: JSON.stringify({ reason, block_ip: blockIp }),
+        });
         LV.toast(res.message, 'success');
         loadAllSecurity();
       } catch (err) {
