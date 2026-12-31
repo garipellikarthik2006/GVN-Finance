@@ -54,14 +54,45 @@ function computeFileHash(filePath) {
   return crypto.createHash('sha256').update(buffer).digest('hex');
 }
 
+const MONTH_NAME_MAP = {
+  jan: '01', january: '01',
+  feb: '02', february: '02',
+  mar: '03', march: '03',
+  apr: '04', april: '04',
+  may: '05',
+  jun: '06', june: '06',
+  jul: '07', july: '07',
+  aug: '08', august: '08',
+  sep: '09', sept: '09', september: '09',
+  oct: '10', october: '10',
+  nov: '11', november: '11',
+  dec: '12', december: '12',
+};
+
 function normalizeDateToISO(raw) {
   if (!raw) return null;
-  if (/^\d{4}[\/\-]\d{2}[\/\-]\d{2}$/.test(raw)) {
-    return raw.replace(/\//g, '-');
+  const s = String(raw).trim()
+    .replace(/[Oo]/g, '0')
+    .replace(/\|/g, '/')
+    .replace(/\s*[Il!]\s*/g, '/');
+
+  // YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD
+  let m = s.match(/^(\d{4})\s*[\/\\\-\.]\s*(\d{2})\s*[\/\\\-\.]\s*(\d{2})$/);
+  if (m) {
+    return `${m[1]}-${m[2]}-${m[3]}`;
   }
-  const m = raw.match(/^(\d{2})[\/\-](\d{2})[\/\-](\d{4})$/);
+  // DD/MM/YYYY with tolerant OCR separators
+  m = s.match(/^(\d{2})\s*[\/\\\-\.]\s*(\d{2})\s*[\/\\\-\.]\s*(\d{4})$/);
   if (m) {
     return `${m[3]}-${m[2]}-${m[1]}`;
+  }
+  // DD MMM YYYY (e.g. 10 Jul 2006 / 10-July-2006)
+  m = String(raw).trim().match(/^(\d{1,2})[\s\-\/,\.]+([A-Za-z]{3,9})[\s\-\/,\.]+(\d{4})$/);
+  if (m) {
+    const mon = MONTH_NAME_MAP[m[2].toLowerCase()];
+    if (mon) {
+      return `${m[3]}-${mon}-${String(m[1]).padStart(2, '0')}`;
+    }
   }
   return null;
 }
@@ -114,10 +145,24 @@ function extractStructuredFields(text, confidence = null) {
   const phones = clean.match(/\b(?:\+?91[\s-]?)?[6-9]\d{9}\b/g);
   if (phones) extracted.phone_matches = [...new Set(phones.map((p) => p.replace(/[\s-]/g, '').slice(-10)))];
 
-  // Dates (DD/MM/YYYY or YYYY-MM-DD or DD-MM-YYYY)
-  const dates = clean.match(/\b(?:\d{2}[\/\-]\d{2}[\/\-]\d{4}|\d{4}[\/\-]\d{2}[\/\-]\d{2})\b/g);
-  if (dates) {
-    extracted.date_matches = [...new Set(dates.map((d) => normalizeDateToISO(d) || d))];
+  // Dates (DD/MM/YYYY, YYYY-MM-DD, tolerant OCR separators/spaces/O->0, and DD MMM YYYY)
+  const foundDates = [];
+  const numericDates = clean.match(/\b(?:[\dOo]{2}\s*[\/\\\-\.\|lI]\s*[\dOo]{2}\s*[\/\\\-\.\|lI]\s*[\dOo]{4}|[\dOo]{4}\s*[\/\\\-\.\|lI]\s*[\dOo]{2}\s*[\/\\\-\.\|lI]\s*[\dOo]{2})\b/g);
+  if (numericDates) {
+    for (const d of numericDates) {
+      const iso = normalizeDateToISO(d);
+      if (iso) foundDates.push(iso);
+    }
+  }
+  const textDates = clean.match(/\b\d{1,2}[\s\-\/,\.]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\s\-\/,\.]+\d{4}\b/gi);
+  if (textDates) {
+    for (const d of textDates) {
+      const iso = normalizeDateToISO(d);
+      if (iso) foundDates.push(iso);
+    }
+  }
+  if (foundDates.length > 0) {
+    extracted.date_matches = [...new Set(foundDates)];
   }
 
   // Expiry hint
@@ -240,10 +285,10 @@ async function preprocessImageBuffer(input) {
   try {
     const img = await JimpLib.read(input);
     const w = img.bitmap?.width || img.width || 0;
-    if (w > 0 && w < 850) {
-      img.resize({ w: 960 });
-    } else if (w > 1150) {
-      img.resize({ w: 1100 });
+    if (w > 0 && w < 1000) {
+      img.resize({ w: 1120 });
+    } else if (w > 1300) {
+      img.resize({ w: 1200 });
     }
     img.greyscale().normalize().contrast(0.35);
     return await img.getBuffer('image/png');
@@ -270,26 +315,30 @@ async function runTesseractDualPass(input) {
     // Pass 1: Standard automatic page segmentation (PSM 3)
     await worker.setParameters({ tessedit_pageseg_mode: '3' });
     const pass1 = await worker.recognize(prepared);
-    let bestText = (pass1?.data?.text || '').trim();
-    let bestConf = Number(pass1?.data?.confidence || 0);
+    const text1 = (pass1?.data?.text || '').trim();
+    const conf1 = Number(pass1?.data?.confidence || 0);
+    let combinedText = text1;
+    let bestConf = conf1;
 
-    // Pass 2: Sparse text mode (PSM 11) ONLY when Pass 1 produced sparse/unreadable text
-    // (saves ~50% CPU time on Render Free 0.1 CPU containers)
-    const hasUsefulStructure =
-      /\b(?:\d{4}|[xX]{4})[\s-]?(?:\d{4}|[xX]{4})[\s-]?\d{4}\b/.test(bestText) ||
-      /aadhaar|aadhar|uidai|government of india|dob|year of birth/i.test(bestText);
-    if (bestText.length < 25 || (!hasUsefulStructure && bestConf < 55)) {
+    // Pass 2: Sparse text mode (PSM 11) — catches DOB / Name lines beside portraits & Hindi labels
+    const hasDateInPass1 =
+      /\b(?:[\dOo]{2}\s*[\/\\\-\.\|lI]\s*[\dOo]{2}\s*[\/\\\-\.\|lI]\s*[\dOo]{4}|[\dOo]{4}\s*[\/\\\-\.\|lI]\s*[\dOo]{2}\s*[\/\\\-\.\|lI]\s*[\dOo]{2})\b/.test(text1) ||
+      /\b\d{1,2}[\s\-\/,\.]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\s\-\/,\.]+\d{4}\b/i.test(text1);
+    const hasAadhaarNumInPass1 = /\b(?:\d{4}|[xX]{4})[\s-]?(?:\d{4}|[xX]{4})[\s-]?\d{4}\b/.test(text1);
+
+    if (text1.length < 30 || !hasDateInPass1 || !hasAadhaarNumInPass1 || conf1 < 60) {
       await worker.setParameters({ tessedit_pageseg_mode: '11' });
       const pass2 = await worker.recognize(prepared);
       const text2 = (pass2?.data?.text || '').trim();
       const conf2 = Number(pass2?.data?.confidence || 0);
-      if (text2.length > bestText.length * 1.15 || (text2.length >= 20 && conf2 > bestConf + 5)) {
-        bestText = text2;
-        bestConf = conf2;
+      if (text2) {
+        // Merge both passes so we keep clean blocks from PSM 3 AND isolated DOB/ID lines from PSM 11
+        combinedText = text1 ? `${text1}\n${text2}` : text2;
       }
+      if (conf2 > bestConf) bestConf = conf2;
     }
 
-    return { text: bestText, confidence: bestConf };
+    return { text: combinedText.trim(), confidence: bestConf };
   } finally {
     await worker.terminate();
   }

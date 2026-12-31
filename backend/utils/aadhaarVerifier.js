@@ -284,18 +284,46 @@ function verifyAadhaarProfileMatch({
     failures.push(nameDetail);
   }
 
-  // 6. Date of Birth (DOB) or Year of Birth (YOB) cross-match
+  // 6. Date of Birth (DOB) or Year of Birth (YOB) cross-match — OCR-tolerant
   const dateMatches = Array.isArray(extractedData.date_matches) ? extractedData.date_matches : [];
-  const dobYear = enteredDob.slice(0, 4);
-  const yobRegex = new RegExp(`(?:year\\s*of\\s*birth|yob)\\s*[:\\-]?\\s*${dobYear}\\b`, 'i');
+  const [dobYear = '', dobMonth = '', dobDay = ''] = enteredDob.split('-');
+  const ocrCharClass = (digit) => {
+    if (digit === '0') return '[0Oo]';
+    if (digit === '1') return '[1Il|]';
+    if (digit === '5') return '[5Ss]';
+    if (digit === '8') return '[8B]';
+    return digit;
+  };
+  const digitPattern = (digits) => digits.split('').map(ocrCharClass).join('');
+  const sep = '[\\s\\/\\\\\\|\\-\\.lI1,]{0,3}';
+
   const exactDobMatched = Boolean(enteredDob && dateMatches.includes(enteredDob));
+  const fuzzySlashDobRegex = dobYear && dobMonth && dobDay
+    ? new RegExp(`${digitPattern(dobDay)}${sep}${digitPattern(dobMonth)}${sep}${digitPattern(dobYear)}`)
+    : null;
+  const monthNames = ['', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const monShort = monthNames[Number(dobMonth)] || '';
+  const textMonthRegex = dobYear && dobMonth && dobDay && monShort
+    ? new RegExp(`\\b0?${Number(dobDay)}[\\s\\-\\/\\.,]*${monShort}[a-z]*[\\s\\-\\/\\.,]*${dobYear}\\b`, 'i')
+    : null;
+
+  const fuzzySlashMatched = Boolean(fuzzySlashDobRegex && fuzzySlashDobRegex.test(text));
+  const textMonthMatched = Boolean(textMonthRegex && textMonthRegex.test(text));
+  const ddmmyyyyCompact = `${dobDay}${dobMonth}${dobYear}`;
+  const compactMatched = Boolean(
+    dobYear && dobMonth && dobDay &&
+    (docDigitsOnly.includes(ddmmyyyyCompact) || docDigitsOnly.includes(`${dobYear}${dobMonth}${dobDay}`))
+  );
+  const yobRegex = new RegExp(`(?:year\\s*of\\s*birth|yob|dob|date\\s*of\\s*birth|birth)\\s*[:\\-\\s\\/]*\\b${digitPattern(dobYear)}\\b`, 'i');
   const yobOnlyMatched = Boolean(dobYear && yobRegex.test(text));
-  const dobMatched = exactDobMatched || yobOnlyMatched;
-  const dobDetail = exactDobMatched
-    ? `Date of Birth (${enteredDob}) matched the Aadhaar card.`
+
+  const dobMatched = exactDobMatched || fuzzySlashMatched || textMonthMatched || compactMatched || yobOnlyMatched;
+  const displayEnteredDob = dobDay && dobMonth && dobYear ? `${dobDay}-${dobMonth}-${dobYear}` : enteredDob;
+  const dobDetail = exactDobMatched || fuzzySlashMatched || textMonthMatched || compactMatched
+    ? `Date of Birth (${displayEnteredDob}) matched the Aadhaar card.`
     : yobOnlyMatched
       ? `Birth year (${dobYear}) matched Year of Birth printed on Aadhaar card.`
-      : `Entered Date of Birth (${enteredDob}) was NOT found on the uploaded Aadhaar card.`;
+      : `Entered Date of Birth (${displayEnteredDob}) was NOT found on the uploaded Aadhaar card.${dateMatches.length ? ` Dates detected on card: ${dateMatches.join(', ')}.` : ''}`;
   checks.push({
     key: 'dob_match',
     label: 'Date of Birth Match',

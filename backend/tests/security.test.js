@@ -194,6 +194,26 @@ test('Aadhaar verifier checks Verhoeff, profile fields, printed email mismatch, 
   assert.equal(badDob.passed, false);
   assert.equal(badDob.checks.find((c) => c.key === 'dob_match').passed, false);
 
+  // Real-world Aadhaar OCR DOB variations (spaces, dots, pipes, O->0, l->1, text month, compact digits)
+  for (const dobText of [
+    'DOB: 10 / 07 / 2006',
+    'DOB: 10.07.2006',
+    'DOB: 10|07|2006',
+    'DOB: 1O/07/2OO6',
+    'DOB: 10l07l2006',
+    'DOB: 10072006',
+    'DOB: 10 July 2006',
+    'Year of Birth : 2006',
+  ]) {
+    const varOcr = `Government of India\nUnique Identification Authority of India\nGaripelli Karthik\n${dobText}\nMale\n${spaced}`;
+    const varRes = verifyAadhaarProfileMatch({
+      ocrText: varOcr,
+      extractedData: { date_matches: [], aadhaar_match: validAadhaar },
+      enteredProfile: { full_name: 'Garipelli Karthik', dob: '2006-07-10', id_number: validAadhaar, email: 'garipellikarthik@gmail.com' },
+    });
+    assert.equal(varRes.passed, true, `Expected DOB variant "${dobText}" to match 2006-07-10`);
+  }
+
   // Printed email mismatch must block (catches edited/swapped email on document)
   const badEmail = verifyAadhaarProfileMatch({
     ocrText: `${sampleOcr}\nEmail: realowner@gmail.com`,
