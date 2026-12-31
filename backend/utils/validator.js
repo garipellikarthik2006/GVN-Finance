@@ -1,4 +1,5 @@
 const { AppError } = require('../middleware/errorMiddleware');
+const { isValidVerhoeff } = require('./aadhaarVerifier');
 
 const DISPOSABLE_EMAIL_DOMAINS = new Set([
   'mailinator.com',
@@ -90,6 +91,12 @@ function validateIdNumber(idType, idNumber) {
       }
       if (/^(\d)\1{11}$/.test(compact)) {
         return { valid: false, message: 'Aadhaar number cannot consist of repeated identical digits.' };
+      }
+      if (!isValidVerhoeff(compact)) {
+        return {
+          valid: false,
+          message: 'Invalid Aadhaar number (failed UIDAI Verhoeff checksum verification).',
+        };
       }
       return { valid: true, normalized: compact };
     }

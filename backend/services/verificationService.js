@@ -425,5 +425,7 @@ module.exports = {
   computeFileHash,
   extractStructuredFields,
   computeVerificationScore,
+  extractTextFromPdf,
+  runTesseractDualPass,
   analyzeUploadedDocument,
 };

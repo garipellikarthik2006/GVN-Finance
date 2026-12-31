@@ -92,18 +92,22 @@
             <div class="form-group">
               <label class="form-label">Identity Document Type <span class="req">*</span></label>
               <select name="id_type" class="form-select" required>
-                <option value="aadhaar">Aadhaar Card</option>
-                <option value="pan">PAN Card</option>
-                <option value="passport">Passport</option>
-                <option value="driving_license">Driving License</option>
-                <option value="voter_id">Voter ID</option>
-                <option value="other">Other Govt ID</option>
+                <option value="aadhaar" selected>Aadhaar Card (Mandatory)</option>
               </select>
               <div class="field-error"></div>
             </div>
             <div class="form-group">
-              <label class="form-label">Identity Number <span class="req">*</span></label>
-              <input type="text" name="id_number" class="form-control" placeholder="ID Number" required />
+              <label class="form-label">12-Digit Aadhaar Number <span class="req">*</span></label>
+              <input type="text" name="id_number" class="form-control" placeholder="e.g., 2345 6789 0123" required />
+              <div class="field-error"></div>
+            </div>
+            <div class="form-group form-full">
+              <label class="form-label">Upload Original Aadhaar Card (PDF, JPG, PNG, WEBP — max 10 MB) <span class="req">*</span></label>
+              <input type="file" name="aadhaar_document" id="regAadhaarFile" class="form-control" accept=".pdf,.jpg,.jpeg,.png,.webp" required />
+              <div class="text-muted" style="font-size:11.5px;margin-top:4px;line-height:1.45;">
+                We verify the UIDAI Verhoeff checksum, check file integrity for editing-tool markers, match your Name, DOB, Aadhaar number, any printed email, and compare your live selfie portrait.
+                <em>(Note: Standard Aadhaar cards do not print email addresses; verifying official UIDAI Aadhaar-to-Gmail linkage requires DigiLocker/UIDAI e-KYC, so we verify inbox ownership via a 6-digit Email OTP.)</em>
+              </div>
               <div class="field-error"></div>
             </div>
             <div class="form-group">
@@ -131,8 +135,31 @@
             </div>
           </div>
 
-          <button type="submit" class="btn btn-primary btn-lg mt-4" style="width:100%;">Create Borrower Account</button>
+          <div id="aadhaarVerifyReport" class="card hidden mt-4" style="padding:14px 16px;"></div>
+
+          <button type="submit" id="regVerifyAadhaarBtn" class="btn btn-primary btn-lg mt-4" style="width:100%;">
+            Step 1: Verify Aadhaar &amp; Send Email OTP
+          </button>
         </form>
+
+        <!-- Step 2: Email OTP Confirmation Panel -->
+        <div id="regOtpSection" class="hidden mt-4">
+          <div id="otpAadhaarPassedBanner" class="card mb-4" style="padding:14px 16px;border-left:4px solid var(--success);"></div>
+          <form id="regOtpForm" novalidate>
+            <div class="form-group">
+              <label class="form-label">Enter 6-Digit Email OTP <span class="req">*</span></label>
+              <input type="text" id="regOtpInput" name="otp" class="form-control" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code" style="font-size:20px;letter-spacing:6px;text-align:center;font-weight:700;" required />
+              <div id="regOtpMeta" class="text-muted" style="font-size:12px;margin-top:6px;"></div>
+            </div>
+            <button type="submit" id="regConfirmOtpBtn" class="btn btn-success btn-lg mt-3" style="width:100%;">
+              Step 2: Verify OTP &amp; Create Verified Account
+            </button>
+            <div class="flex justify-between items-center mt-3" style="flex-wrap:wrap;gap:8px;">
+              <button type="button" id="regResendOtpBtn" class="btn btn-outline btn-sm">Resend OTP</button>
+              <button type="button" id="regEditDetailsBtn" class="btn btn-ghost btn-sm">Back &amp; Edit Details</button>
+            </div>
+          </form>
+        </div>
       </div>
     </main>
   </div>

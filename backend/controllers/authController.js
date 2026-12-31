@@ -1,14 +1,17 @@
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const fs = require('fs');
+const path = require('path');
 const jwt = require('jsonwebtoken');
 const { query, withTransaction } = require('../config/database');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
 const { generateBorrowerCode } = require('../utils/generateLoanId');
 const { logAudit } = require('../utils/auditLogger');
 const { getJwtSecret, getClientIp, isLoopbackIp, normalizeIdNumber } = require('../utils/securityConfig');
+const { verifyAadhaarProfileMatch } = require('../utils/aadhaarVerifier');
 const securityService = require('../services/securityService');
-const { verifyUploadedFileSignature } = require('../middleware/uploadMiddleware');
+const verificationService = require('../services/verificationService');
+const { verifyUploadedFileSignature, PRIVATE_UPLOAD_DIR } = require('../middleware/uploadMiddleware');
 const faceMatchService = require('../services/faceMatchService');
 const {
   sanitizeString,
@@ -35,140 +38,538 @@ function unlinkSafe(filePath) {
   }
 }
 
-// POST /api/auth/register (Borrower public registration ONLY - no public lender registration)
+function hashOtp(verificationToken, otp) {
+  return crypto.createHash('sha256').update(`${verificationToken}:${String(otp).trim()}`).digest('hex');
+}
+
+function maskEmailAddress(email) {
+  const s = String(email || '').trim();
+  const at = s.indexOf('@');
+  if (at <= 1) return s ? '***' : '';
+  return `${s.slice(0, 2)}${'*'.repeat(Math.min(Math.max(at - 2, 2), 6))}${s.slice(at)}`;
+}
+
+// POST /api/auth/register (Direct bypass disabled — requires Aadhaar + Email OTP verification)
 const registerBorrower = asyncHandler(async (req, res) => {
-  requireFields(req.body, [
-    'full_name', 'dob', 'mobile', 'email', 'password',
-    'residential_address', 'occupation', 'monthly_income',
-    'id_type', 'id_number', 'emergency_contact_name', 'emergency_contact_phone',
-  ]);
-
-  const fullName = sanitizeString(req.body.full_name, 140);
-  const dob = sanitizeString(req.body.dob, 20);
-  const rawMobile = sanitizeString(req.body.mobile, 24);
-  const email = sanitizeString(req.body.email, 160).toLowerCase();
-  const password = String(req.body.password);
-  const address = sanitizeString(req.body.residential_address, 600);
-  const occupation = sanitizeString(req.body.occupation, 120);
-  const monthlyIncome = assertNonNegativeNumber(req.body.monthly_income, 'Monthly income');
-  const idType = sanitizeString(req.body.id_type, 40);
-  const idNumber = sanitizeString(req.body.id_number, 64);
-  const ecName = sanitizeString(req.body.emergency_contact_name, 120);
-  const rawEcPhone = sanitizeString(req.body.emergency_contact_phone, 24);
-  const ecRelation = sanitizeString(req.body.emergency_contact_relation || 'Family', 60);
-
-  if (!isValidEmail(email)) {
-    unlinkSafe(req.file?.path);
-    throw new AppError('Please provide a valid email address.', 400);
+  unlinkSafe(req.file?.path);
+  if (req.files) {
+    Object.values(req.files).flat().forEach((f) => unlinkSafe(f?.path));
   }
-  if (isDisposableEmail(email)) {
-    unlinkSafe(req.file?.path);
-    securityService.logSecurityEvent({
-      eventType: 'DISPOSABLE_EMAIL_BLOCKED',
-      severity: 'medium',
-      actorRole: 'anonymous',
-      identifier: email,
-      req,
-    }).catch(() => {});
-    throw new AppError('Temporary or disposable email addresses are not permitted for lending accounts.', 400);
-  }
-  if (!isValidPhone(rawMobile) || !isValidPhone(rawEcPhone)) {
-    unlinkSafe(req.file?.path);
-    throw new AppError('Please provide valid 10-15 digit phone numbers.', 400);
-  }
-  const mobile = normalizePhone(rawMobile);
-  const ecPhone = normalizePhone(rawEcPhone);
-  const pwCheck = validateStrongPassword(password);
-  if (!pwCheck.valid) {
-    unlinkSafe(req.file?.path);
-    throw new AppError(pwCheck.message, 400);
-  }
-  const idCheck = validateIdNumber(idType, idNumber);
-  if (!idCheck.valid) {
-    unlinkSafe(req.file?.path);
-    throw new AppError(idCheck.message, 400);
-  }
-  const normalizedId = idCheck.normalized || normalizeIdNumber(idNumber);
-
-  const existing = await query(
-    'SELECT id FROM borrowers WHERE email = ? OR mobile = ? LIMIT 1',
-    [email, mobile]
+  securityService.logSecurityEvent({
+    eventType: 'REGISTER_BYPASS_ATTEMPT',
+    severity: 'high',
+    actorRole: 'anonymous',
+    identifier: sanitizeString(req.body?.email || '', 160).toLowerCase() || null,
+    req,
+  }).catch(() => {});
+  throw new AppError(
+    'Direct registration is disabled. Please upload your Aadhaar card and complete Email OTP verification via the registration form.',
+    400,
+    { requires_aadhaar_otp: true }
   );
-  if (existing.length > 0) {
-    unlinkSafe(req.file?.path);
-    throw new AppError('A borrower account with this email or mobile number already exists.', 409);
-  }
+});
 
-  // Block duplicate government ID numbers across borrower accounts (anti-fake-account protection)
-  const dupIdRows = await query(
-    "SELECT id, borrower_code FROM borrowers WHERE UPPER(REPLACE(REPLACE(REPLACE(id_number, ' ', ''), '-', ''), '_', '')) = ? LIMIT 1",
-    [normalizedId]
-  );
-  if (dupIdRows.length > 0) {
-    unlinkSafe(req.file?.path);
-    securityService.logSecurityEvent({
-      eventType: 'DUPLICATE_ID_ATTEMPT',
-      severity: 'high',
-      actorRole: 'anonymous',
-      identifier: email,
-      req,
-      details: { id_type: idType, existing_borrower_code: dupIdRows[0].borrower_code },
-    }).catch(() => {});
-    throw new AppError('An account with this government ID number is already registered.', 409);
-  }
+// POST /api/auth/register/verify-aadhaar (Step 1: Verify Aadhaar card, profile match, tamper & selfie, then send Email OTP)
+const verifyAadhaarAndSendOtp = asyncHandler(async (req, res) => {
+  const aadhaarFile = req.files?.aadhaar_document?.[0] || null;
+  const faceFile = req.files?.face_photo?.[0] || null;
+  const cleanupFiles = () => {
+    unlinkSafe(aadhaarFile?.path);
+    unlinkSafe(faceFile?.path);
+  };
 
-  const regIp = getClientIp(req);
-  let kycRiskFlag = 0;
-  let kycRiskReason = null;
-  if (!isLoopbackIp(regIp)) {
-    const sameIpRows = await query(
-      'SELECT COUNT(*) AS cnt FROM borrowers WHERE registration_ip = ? AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)',
-      [regIp]
-    ).catch(() => [{ cnt: 0 }]);
-    const sameIpCount = Number(sameIpRows[0]?.cnt || 0);
-    if (sameIpCount >= 2) {
-      kycRiskFlag = 1;
-      kycRiskReason = `Multiple accounts (${sameIpCount + 1}) registered from the same IP address within 30 days.`;
+  try {
+    requireFields(req.body, [
+      'full_name', 'dob', 'mobile', 'email', 'password',
+      'residential_address', 'occupation', 'monthly_income',
+      'id_number', 'emergency_contact_name', 'emergency_contact_phone',
+    ]);
+
+    if (!aadhaarFile) {
+      cleanupFiles();
+      throw new AppError('Please upload your Aadhaar card (PDF, JPG, PNG, or WEBP) to register.', 400);
+    }
+
+    const fullName = sanitizeString(req.body.full_name, 140);
+    const dob = sanitizeString(req.body.dob, 20);
+    const rawMobile = sanitizeString(req.body.mobile, 24);
+    const email = sanitizeString(req.body.email, 160).toLowerCase();
+    const password = String(req.body.password);
+    const address = sanitizeString(req.body.residential_address, 600);
+    const occupation = sanitizeString(req.body.occupation, 120);
+    const monthlyIncome = assertNonNegativeNumber(req.body.monthly_income, 'Monthly income');
+    const idType = 'aadhaar';
+    const rawIdNumber = sanitizeString(req.body.id_number, 64);
+    const ecName = sanitizeString(req.body.emergency_contact_name, 120);
+    const rawEcPhone = sanitizeString(req.body.emergency_contact_phone, 24);
+    const ecRelation = sanitizeString(req.body.emergency_contact_relation || 'Family', 60);
+
+    if (!isValidEmail(email)) {
+      cleanupFiles();
+      throw new AppError('Please provide a valid email address.', 400);
+    }
+    if (isDisposableEmail(email)) {
+      cleanupFiles();
       securityService.logSecurityEvent({
-        eventType: 'SAME_IP_MULTI_ACCOUNT',
-        severity: 'high',
+        eventType: 'DISPOSABLE_EMAIL_BLOCKED',
+        severity: 'medium',
         actorRole: 'anonymous',
         identifier: email,
-        ipAddress: regIp,
         req,
-        details: { prior_accounts_from_ip: sameIpCount },
       }).catch(() => {});
+      throw new AppError('Temporary or disposable email addresses are not permitted.', 400);
     }
-  }
+    if (!isValidPhone(rawMobile) || !isValidPhone(rawEcPhone)) {
+      cleanupFiles();
+      throw new AppError('Please provide valid 10-15 digit phone numbers.', 400);
+    }
+    const mobile = normalizePhone(rawMobile);
+    const ecPhone = normalizePhone(rawEcPhone);
 
-  let selfieConfidence = null;
-  if (req.file) {
-    const sigCheck = verifyUploadedFileSignature(req.file.path, req.file.mimetype);
-    if (!sigCheck.valid) {
-      unlinkSafe(req.file.path);
+    const pwCheck = validateStrongPassword(password);
+    if (!pwCheck.valid) {
+      cleanupFiles();
+      throw new AppError(pwCheck.message, 400);
+    }
+
+    const idCheck = validateIdNumber(idType, rawIdNumber);
+    if (!idCheck.valid) {
+      cleanupFiles();
+      throw new AppError(idCheck.message, 400);
+    }
+    const normalizedId = idCheck.normalized || normalizeIdNumber(rawIdNumber);
+
+    // Verify magic bytes for uploaded Aadhaar & optional selfie
+    const docSig = verifyUploadedFileSignature(aadhaarFile.path, aadhaarFile.mimetype);
+    if (!docSig.valid) {
+      cleanupFiles();
       securityService.logSecurityEvent({
         eventType: 'INVALID_FILE_SIGNATURE',
         severity: 'high',
         actorRole: 'anonymous',
         identifier: email,
         req,
-        details: { context: 'register_selfie', reason: sigCheck.reason, mime: req.file.mimetype },
+        details: { context: 'register_aadhaar', reason: docSig.reason, mime: aadhaarFile.mimetype },
       }).catch(() => {});
-      throw new AppError(sigCheck.reason, 400);
+      throw new AppError(`Invalid Aadhaar file: ${docSig.reason}`, 400);
     }
-    const faceCheck = await faceMatchService.verifySelfiePresence(req.file.path, req.file.mimetype);
-    if (!faceCheck.valid) {
-      unlinkSafe(req.file.path);
-      throw new AppError(faceCheck.reason, 400);
+
+    if (faceFile) {
+      const faceSig = verifyUploadedFileSignature(faceFile.path, faceFile.mimetype);
+      if (!faceSig.valid) {
+        cleanupFiles();
+        securityService.logSecurityEvent({
+          eventType: 'INVALID_FILE_SIGNATURE',
+          severity: 'high',
+          actorRole: 'anonymous',
+          identifier: email,
+          req,
+          details: { context: 'register_selfie', reason: faceSig.reason, mime: faceFile.mimetype },
+        }).catch(() => {});
+        throw new AppError(`Invalid face photo: ${faceSig.reason}`, 400);
+      }
     }
-    selfieConfidence = faceCheck.confidence;
+
+    // Check duplicate email / mobile / Aadhaar ID number
+    const existing = await query(
+      'SELECT id FROM borrowers WHERE email = ? OR mobile = ? LIMIT 1',
+      [email, mobile]
+    );
+    if (existing.length > 0) {
+      cleanupFiles();
+      throw new AppError('A borrower account with this email or mobile number already exists.', 409);
+    }
+    const dupIdRows = await query(
+      "SELECT id, borrower_code FROM borrowers WHERE UPPER(REPLACE(REPLACE(REPLACE(id_number, ' ', ''), '-', ''), '_', '')) = ? LIMIT 1",
+      [normalizedId]
+    );
+    if (dupIdRows.length > 0) {
+      cleanupFiles();
+      securityService.logSecurityEvent({
+        eventType: 'DUPLICATE_ID_ATTEMPT',
+        severity: 'high',
+        actorRole: 'anonymous',
+        identifier: email,
+        req,
+        details: { id_type: 'aadhaar', existing_borrower_code: dupIdRows[0].borrower_code },
+      }).catch(() => {});
+      throw new AppError('An account with this Aadhaar number is already registered.', 409);
+    }
+
+    // Duplicate Aadhaar file hash detection (prevents reusing someone else's uploaded card)
+    const aadhaarFileHash = verificationService.computeFileHash(aadhaarFile.path);
+    const dupFileRows = await query(
+      'SELECT id, borrower_id FROM borrower_documents WHERE file_hash = ? LIMIT 1',
+      [aadhaarFileHash]
+    );
+    if (dupFileRows.length > 0) {
+      cleanupFiles();
+      securityService.logSecurityEvent({
+        eventType: 'DUPLICATE_AADHAAR_FILE',
+        severity: 'critical',
+        actorRole: 'anonymous',
+        identifier: email,
+        req,
+        details: { matched_document_id: dupFileRows[0].id },
+      }).catch(() => {});
+      throw new AppError('This Aadhaar card file has already been used by another account.', 409);
+    }
+
+    // Optional live selfie verification & biometric match against uploaded Aadhaar card portrait
+    let selfieConfidence = null;
+    let faceMatch = null;
+    if (faceFile) {
+      const faceCheck = await faceMatchService.verifySelfiePresence(faceFile.path, faceFile.mimetype);
+      if (!faceCheck.valid) {
+        cleanupFiles();
+        throw new AppError(faceCheck.reason, 400);
+      }
+      selfieConfidence = faceCheck.confidence;
+      try {
+        faceMatch = await faceMatchService.compareSelfieWithIdDocument({
+          selfiePath: path.resolve(faceFile.path),
+          selfieMime: faceFile.mimetype,
+          documentPath: path.resolve(aadhaarFile.path),
+          documentMime: aadhaarFile.mimetype,
+          documentName: aadhaarFile.originalname.slice(0, 255),
+        });
+      } catch (err) {
+        console.warn('Registration face match skipped:', err.message);
+      }
+    }
+
+    // Extract text from Aadhaar card (PDF embedded text / scanned PDF / image OCR)
+    let ocrText = '';
+    let ocrConfidence = null;
+    const ocrEnabled = String(process.env.OCR_ENABLED || 'true').toLowerCase() !== 'false';
+    if (aadhaarFile.mimetype === 'application/pdf') {
+      const pdfRes = await verificationService.extractTextFromPdf(aadhaarFile.path, ocrEnabled);
+      ocrText = pdfRes.text;
+      ocrConfidence = pdfRes.confidence;
+    } else if (ocrEnabled) {
+      const ocrRes = await verificationService.runTesseractDualPass(aadhaarFile.path);
+      ocrText = ocrRes.text;
+      ocrConfidence = ocrRes.confidence;
+    }
+
+    const extractedData = verificationService.extractStructuredFields(ocrText, ocrConfidence);
+    const verification = verifyAadhaarProfileMatch({
+      ocrText,
+      extractedData,
+      enteredProfile: {
+        full_name: fullName,
+        dob,
+        id_number: normalizedId,
+        email,
+      },
+      filePath: aadhaarFile.path,
+      mimeType: aadhaarFile.mimetype,
+      faceMatch,
+    });
+
+    if (!verification.passed) {
+      cleanupFiles();
+      const eventType = verification.tamper_flags?.length
+        ? 'AADHAAR_TAMPER_DETECTED'
+        : faceMatch?.status === 'Mismatch'
+          ? 'AADHAAR_FACE_MISMATCH'
+          : 'AADHAAR_VERIFICATION_FAILED';
+      securityService.logSecurityEvent({
+        eventType,
+        severity: verification.tamper_flags?.length || faceMatch?.status === 'Mismatch' ? 'critical' : 'high',
+        actorRole: 'anonymous',
+        identifier: email,
+        req,
+        details: {
+          failures: verification.failures,
+          tamper_flags: verification.tamper_flags,
+          ocr_confidence: verification.extracted.ocr_confidence,
+        },
+      }).catch(() => {});
+
+      throw new AppError(
+        `Aadhaar verification failed: ${verification.failures[0]}`,
+        400,
+        { verification }
+      );
+    }
+
+    const regIp = getClientIp(req);
+    let kycRiskFlag = 0;
+    let kycRiskReason = null;
+    if (!isLoopbackIp(regIp)) {
+      const sameIpRows = await query(
+        'SELECT COUNT(*) AS cnt FROM borrowers WHERE registration_ip = ? AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)',
+        [regIp]
+      ).catch(() => [{ cnt: 0 }]);
+      const sameIpCount = Number(sameIpRows[0]?.cnt || 0);
+      if (sameIpCount >= 2) {
+        kycRiskFlag = 1;
+        kycRiskReason = `Multiple accounts (${sameIpCount + 1}) registered from the same IP address within 30 days.`;
+        securityService.logSecurityEvent({
+          eventType: 'SAME_IP_MULTI_ACCOUNT',
+          severity: 'high',
+          actorRole: 'anonymous',
+          identifier: email,
+          ipAddress: regIp,
+          req,
+          details: { prior_accounts_from_ip: sameIpCount },
+        }).catch(() => {});
+      }
+    }
+
+    // Expire any older pending sessions for the same email
+    await query(
+      "UPDATE registration_verifications SET status = 'Expired' WHERE email = ? AND status = 'Pending'",
+      [email]
+    );
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const verificationToken = crypto.randomBytes(24).toString('hex');
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const otpHash = hashOtp(verificationToken, otp);
+
+    const profilePayload = {
+      full_name: fullName,
+      dob,
+      mobile,
+      email,
+      password_hash: passwordHash,
+      residential_address: address,
+      occupation,
+      monthly_income: monthlyIncome,
+      id_type: 'aadhaar',
+      id_number: normalizedId,
+      emergency_contact_name: ecName,
+      emergency_contact_phone: ecPhone,
+      emergency_contact_relation: ecRelation,
+      registration_ip: regIp,
+      kyc_risk_flag: kycRiskFlag,
+      kyc_risk_reason: kycRiskReason,
+      selfie_confidence: selfieConfidence,
+    };
+
+    const fullReport = {
+      ...verification,
+      ocr_text: ocrText.slice(0, 10000),
+      extracted_data: extractedData,
+      face_match: faceMatch,
+    };
+
+    await query(
+      `INSERT INTO registration_verifications (
+         verification_token, email, mobile, id_number_norm, otp_hash,
+         otp_attempts, otp_expires_at, resend_count, last_sent_at,
+         aadhaar_file_path, aadhaar_original_name, aadhaar_mime_type, aadhaar_file_size, aadhaar_file_hash,
+         face_photo_path, profile_payload, verification_report, ip_address, status
+       ) VALUES (?, ?, ?, ?, ?, 0, DATE_ADD(NOW(), INTERVAL 10 MINUTE), 0, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')`,
+      [
+        verificationToken,
+        email,
+        mobile,
+        normalizedId,
+        otpHash,
+        aadhaarFile.path,
+        aadhaarFile.originalname.slice(0, 255),
+        aadhaarFile.mimetype,
+        aadhaarFile.size,
+        aadhaarFileHash,
+        faceFile ? faceFile.path : null,
+        JSON.stringify(profilePayload),
+        JSON.stringify(fullReport),
+        regIp,
+      ]
+    );
+
+    const notificationService = require('../services/notificationService');
+    const emailRes = await notificationService.sendEmailSafe({
+      to: email,
+      subject: 'GVN Finance — Email Verification OTP (Aadhaar Registration)',
+      title: 'Verify Your Email Address',
+      category: 'KYC OTP',
+      highlightCode: otp,
+      text: `Hello ${fullName},\n\nYour Aadhaar card details passed initial verification for GVN Finance.\n\nEnter this 6-digit OTP within 10 minutes to complete your account registration:\n\n${otp}\n\nNever share this OTP with anyone. If you did not request this, ignore this email.`,
+    });
+
+    await securityService.logSecurityEvent({
+      eventType: 'AADHAAR_OTP_SENT',
+      severity: 'low',
+      actorRole: 'anonymous',
+      identifier: email,
+      req,
+      details: {
+        email_delivered: Boolean(emailRes.delivered),
+        email_check_status: verification.checks.find((c) => c.key === 'email_check')?.status,
+        has_face_match: Boolean(faceMatch),
+      },
+    });
+
+    return res.json({
+      success: true,
+      verification_token: verificationToken,
+      expires_in_seconds: 600,
+      email_masked: maskEmailAddress(email),
+      email_delivered: Boolean(emailRes.delivered),
+      email_fallback: Boolean(emailRes.fallback),
+      verification,
+      message: emailRes.delivered
+        ? `Aadhaar verified! A 6-digit OTP has been sent to ${maskEmailAddress(email)}.`
+        : `Aadhaar verified! SMTP is not configured in dev mode — check the server console for the 6-digit OTP sent for ${maskEmailAddress(email)}.`,
+    });
+  } catch (err) {
+    if (!(err instanceof AppError)) cleanupFiles();
+    throw err;
+  }
+});
+
+// POST /api/auth/register/resend-otp
+const resendRegistrationOtp = asyncHandler(async (req, res) => {
+  requireFields(req.body, ['verification_token']);
+  const token = sanitizeString(req.body.verification_token, 64);
+
+  const rows = await query(
+    "SELECT * FROM registration_verifications WHERE verification_token = ? AND status = 'Pending' LIMIT 1",
+    [token]
+  );
+  if (rows.length === 0) {
+    throw new AppError('Registration verification session not found or already completed.', 404);
+  }
+  const session = rows[0];
+
+  if (Number(session.resend_count) >= 3) {
+    throw new AppError('Maximum OTP resend limit reached (3). Please start a new Aadhaar verification.', 429);
+  }
+  const secondsSinceLast = (Date.now() - new Date(session.last_sent_at).getTime()) / 1000;
+  if (secondsSinceLast < 45) {
+    throw new AppError(`Please wait ${Math.ceil(45 - secondsSinceLast)} second(s) before requesting a new OTP.`, 429);
+  }
+
+  const profile = typeof session.profile_payload === 'string'
+    ? JSON.parse(session.profile_payload)
+    : session.profile_payload;
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const otpHash = hashOtp(token, otp);
+
+  await query(
+    `UPDATE registration_verifications
+     SET otp_hash = ?, otp_attempts = 0, otp_expires_at = DATE_ADD(NOW(), INTERVAL 10 MINUTE),
+         resend_count = resend_count + 1, last_sent_at = NOW()
+     WHERE id = ?`,
+    [otpHash, session.id]
+  );
+
+  const notificationService = require('../services/notificationService');
+  const emailRes = await notificationService.sendEmailSafe({
+    to: session.email,
+    subject: 'GVN Finance — New Email Verification OTP',
+    title: 'Your New Verification OTP',
+    category: 'KYC OTP',
+    highlightCode: otp,
+    text: `Hello ${profile.full_name},\n\nYour new 6-digit registration OTP is:\n\n${otp}\n\nThis code expires in 10 minutes. Never share it with anyone.`,
+  });
+
+  res.json({
+    success: true,
+    expires_in_seconds: 600,
+    email_masked: maskEmailAddress(session.email),
+    email_delivered: Boolean(emailRes.delivered),
+    email_fallback: Boolean(emailRes.fallback),
+    message: emailRes.delivered
+      ? `A new 6-digit OTP has been sent to ${maskEmailAddress(session.email)}.`
+      : 'SMTP not configured in dev mode — check server console for the new 6-digit OTP.',
+  });
+});
+
+// POST /api/auth/register/confirm-otp (Step 2: Verify Email OTP and create verified borrower account)
+const confirmRegistrationOtp = asyncHandler(async (req, res) => {
+  requireFields(req.body, ['verification_token', 'otp']);
+  const token = sanitizeString(req.body.verification_token, 64);
+  const otp = String(req.body.otp || '').replace(/\s+/g, '');
+
+  if (!/^\d{6}$/.test(otp)) {
+    throw new AppError('Please enter a valid 6-digit numeric OTP.', 400);
+  }
+
+  const rows = await query(
+    "SELECT * FROM registration_verifications WHERE verification_token = ? AND status = 'Pending' LIMIT 1",
+    [token]
+  );
+  if (rows.length === 0) {
+    throw new AppError('Verification session not found or already used. Please verify your Aadhaar card again.', 404);
+  }
+  const session = rows[0];
+
+  if (new Date(session.otp_expires_at).getTime() <= Date.now()) {
+    await query("UPDATE registration_verifications SET status = 'Expired' WHERE id = ?", [session.id]);
+    unlinkSafe(session.aadhaar_file_path);
+    unlinkSafe(session.face_photo_path);
+    throw new AppError('OTP has expired. Please restart Aadhaar verification to receive a fresh OTP.', 400);
+  }
+
+  if (Number(session.otp_attempts) >= 5) {
+    await query("UPDATE registration_verifications SET status = 'Locked' WHERE id = ?", [session.id]);
+    unlinkSafe(session.aadhaar_file_path);
+    unlinkSafe(session.face_photo_path);
+    throw new AppError('Too many invalid OTP attempts. This verification session is locked.', 423);
+  }
+
+  const candidateHash = Buffer.from(hashOtp(token, otp), 'hex');
+  const storedHash = Buffer.from(String(session.otp_hash || ''), 'hex');
+  const otpValid = candidateHash.length === storedHash.length && crypto.timingSafeEqual(candidateHash, storedHash);
+
+  if (!otpValid) {
+    const nextAttempts = Number(session.otp_attempts) + 1;
+    const lockedNow = nextAttempts >= 5;
+    await query(
+      `UPDATE registration_verifications
+       SET otp_attempts = ?, status = ?
+       WHERE id = ?`,
+      [nextAttempts, lockedNow ? 'Locked' : 'Pending', session.id]
+    );
+    if (lockedNow) {
+      unlinkSafe(session.aadhaar_file_path);
+      unlinkSafe(session.face_photo_path);
+      await securityService.logSecurityEvent({
+        eventType: 'REGISTRATION_OTP_LOCKED',
+        severity: 'high',
+        actorRole: 'anonymous',
+        identifier: session.email,
+        req,
+        details: { attempts: nextAttempts },
+      });
+      throw new AppError('Maximum OTP attempts exceeded. Verification session locked — please verify Aadhaar again.', 423);
+    }
+    throw new AppError(`Invalid OTP. ${5 - nextAttempts} attempt(s) remaining.`, 400);
+  }
+
+  const profile = typeof session.profile_payload === 'string'
+    ? JSON.parse(session.profile_payload)
+    : session.profile_payload;
+  const report = typeof session.verification_report === 'string'
+    ? JSON.parse(session.verification_report)
+    : session.verification_report;
+
+  const existing = await query(
+    `SELECT id FROM borrowers
+     WHERE email = ? OR mobile = ? OR UPPER(REPLACE(REPLACE(REPLACE(id_number, ' ', ''), '-', ''), '_', '')) = ?
+     LIMIT 1`,
+    [session.email, session.mobile, session.id_number_norm]
+  );
+  if (existing.length > 0) {
+    await query("UPDATE registration_verifications SET status = 'Expired' WHERE id = ?", [session.id]);
+    unlinkSafe(session.aadhaar_file_path);
+    unlinkSafe(session.face_photo_path);
+    throw new AppError('An account with this email, mobile, or Aadhaar number already exists.', 409);
   }
 
   const borrowerCode = await generateBorrowerCode();
-  const passwordHash = await bcrypt.hash(password, 12);
-  const facePhotoPath = req.file ? req.file.path : null;
-  const faceScanVerified = facePhotoPath ? 1 : 0;
-  const faceScannedAt = facePhotoPath ? new Date() : null;
+  const facePhotoPath = session.face_photo_path && fs.existsSync(session.face_photo_path) ? session.face_photo_path : null;
+  const faceMatch = report?.face_match || null;
+  const docVerifiedStatus =
+    (!report?.warnings || report.warnings.filter((w) => !w.includes('No email address is printed')).length === 0) &&
+    (!faceMatch || faceMatch.status === 'Matched')
+      ? 'Verified'
+      : 'Needs Review';
 
   const created = await withTransaction(async (conn) => {
     const [result] = await conn.execute(
@@ -177,36 +578,114 @@ const registerBorrower = asyncHandler(async (req, res) => {
         residential_address, occupation, monthly_income, id_type, id_number,
         emergency_contact_name, emergency_contact_phone, emergency_contact_relation,
         face_photo_path, face_scan_verified, face_scanned_at,
-        registration_ip, last_login_ip, kyc_risk_flag, kyc_risk_reason, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+        face_match_status, face_match_score, face_match_details, face_matched_at,
+        registration_ip, last_login_ip, kyc_risk_flag, kyc_risk_reason,
+        email_verified, aadhaar_verified, aadhaar_verified_at, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'aadhaar', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, NOW(), 'active')`,
       [
-        borrowerCode, fullName, dob, mobile, email, passwordHash,
-        address, occupation, monthlyIncome, idType, normalizedId,
-        ecName, ecPhone, ecRelation,
-        facePhotoPath, faceScanVerified, faceScannedAt,
-        regIp, regIp, kycRiskFlag, kycRiskReason,
+        borrowerCode,
+        profile.full_name,
+        profile.dob,
+        profile.mobile,
+        profile.email,
+        profile.password_hash,
+        profile.residential_address,
+        profile.occupation,
+        profile.monthly_income,
+        profile.id_number,
+        profile.emergency_contact_name,
+        profile.emergency_contact_phone,
+        profile.emergency_contact_relation,
+        facePhotoPath,
+        facePhotoPath ? 1 : 0,
+        facePhotoPath ? new Date() : null,
+        faceMatch ? faceMatch.status : 'Not Checked',
+        faceMatch ? faceMatch.similarity_score : null,
+        faceMatch ? JSON.stringify(faceMatch) : null,
+        faceMatch ? new Date() : null,
+        profile.registration_ip || getClientIp(req),
+        getClientIp(req),
+        profile.kyc_risk_flag ? 1 : 0,
+        profile.kyc_risk_reason || null,
       ]
     );
+
+    const borrowerId = result.insertId;
+
+    // Move Aadhaar file from pending-kyc into borrower's private folder
+    let finalDocPath = session.aadhaar_file_path;
+    if (finalDocPath && fs.existsSync(finalDocPath)) {
+      const targetDir = path.join(PRIVATE_UPLOAD_DIR, String(borrowerId));
+      if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+      const movedPath = path.join(targetDir, path.basename(finalDocPath));
+      try {
+        fs.renameSync(finalDocPath, movedPath);
+        finalDocPath = movedPath;
+      } catch {
+        // Keep original path inside PRIVATE_UPLOAD_DIR if rename crosses device
+      }
+    }
+
+    await conn.execute(
+      `INSERT INTO borrower_documents (
+        borrower_id, document_type, original_filename, stored_filename,
+        file_path, mime_type, file_size, file_hash, is_duplicate,
+        ocr_text, extracted_data, mismatched_fields, missing_fields,
+        verification_status, verification_notes, verified_at
+      ) VALUES (?, 'identity_proof', ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        borrowerId,
+        session.aadhaar_original_name,
+        path.basename(finalDocPath),
+        finalDocPath,
+        session.aadhaar_mime_type,
+        session.aadhaar_file_size,
+        session.aadhaar_file_hash,
+        report?.ocr_text || '',
+        JSON.stringify({ ...(report?.extracted_data || {}), registration_verification: report?.checks || [], ...(faceMatch ? { face_match: faceMatch } : {}) }),
+        JSON.stringify([]),
+        JSON.stringify(report?.warnings || []),
+        docVerifiedStatus,
+        'Verified at registration via Aadhaar Verhoeff checksum + OCR profile cross-match + Email OTP.',
+        docVerifiedStatus === 'Verified' ? new Date() : null,
+      ]
+    );
+
+    await conn.execute("UPDATE registration_verifications SET status = 'Verified' WHERE id = ?", [session.id]);
+
     await logAudit({
       actorRole: 'borrower',
-      actorId: result.insertId,
+      actorId: borrowerId,
       action: 'BORROWER_REGISTERED',
       entityType: 'borrower',
-      entityId: result.insertId,
+      entityId: borrowerId,
       details: {
         borrower_code: borrowerCode,
-        email,
-        face_scan_verified: Boolean(faceScanVerified),
-        selfie_confidence: selfieConfidence,
-        kyc_risk_flag: Boolean(kycRiskFlag),
+        email: profile.email,
+        email_verified: true,
+        aadhaar_verified: true,
+        face_scan_verified: Boolean(facePhotoPath),
+        face_match_status: faceMatch?.status || 'Not Checked',
+        kyc_risk_flag: Boolean(profile.kyc_risk_flag),
       },
       req,
     }, conn);
-    return result.insertId;
+
+    return borrowerId;
   });
 
-  const token = signToken({ id: created, role: 'borrower', email, tv: 0 });
-  securityService.recordIpHit(req, { authSuccess: true, actorRole: 'borrower', actorId: created, accountKey: email });
+  await securityService.logSecurityEvent({
+    eventType: 'AADHAAR_EMAIL_OTP_VERIFIED',
+    severity: 'low',
+    actorRole: 'borrower',
+    actorId: created,
+    identifier: profile.email,
+    req,
+    details: { borrower_code: borrowerCode },
+  });
+
+  const jwtToken = signToken({ id: created, role: 'borrower', email: profile.email, tv: 0 });
+  securityService.recordIpHit(req, { authSuccess: true, actorRole: 'borrower', actorId: created, accountKey: profile.email });
 
   const notificationService = require('../services/notificationService');
   await notificationService.createNotification({
@@ -214,22 +693,24 @@ const registerBorrower = asyncHandler(async (req, res) => {
     recipientId: created,
     type: 'system',
     title: `Welcome to GVN Finance (${borrowerCode})`,
-    message: `Hello ${fullName},\n\nYour borrower account (${borrowerCode}) has been created successfully. You can now submit loan requests, upload collateral & KYC documents, and track repayments online.`,
-    emailTo: email,
+    message: `Hello ${profile.full_name},\n\nYour Aadhaar card and email address have been verified, and your account (${borrowerCode}) is now active.`,
+    emailTo: profile.email,
     sendEmail: true,
   });
 
   res.status(201).json({
     success: true,
-    message: 'Registration successful. Welcome to GVN Finance.',
-    token,
+    message: 'Aadhaar & Email OTP verified! Welcome to GVN Finance.',
+    token: jwtToken,
     user: {
       id: created,
       role: 'borrower',
       borrower_code: borrowerCode,
-      full_name: fullName,
-      email,
-      mobile,
+      full_name: profile.full_name,
+      email: profile.email,
+      mobile: profile.mobile,
+      email_verified: true,
+      aadhaar_verified: true,
     },
   });
 });
@@ -566,6 +1047,9 @@ const logoutHandler = asyncHandler(async (req, res) => {
 
 module.exports = {
   registerBorrower,
+  verifyAadhaarAndSendOtp,
+  resendRegistrationOtp,
+  confirmRegistrationOtp,
   loginBorrower,
   loginLender,
   logoutHandler,

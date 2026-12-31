@@ -138,10 +138,50 @@ function verifyUploadedFileSignature(filePath, declaredMime = '') {
   return { valid: false, reason: 'File contents do not match an allowed PDF or image format.' };
 }
 
+const REG_TEMP_UPLOAD_DIR = path.join(PRIVATE_UPLOAD_DIR, 'pending-kyc');
+if (!fs.existsSync(REG_TEMP_UPLOAD_DIR)) {
+  fs.mkdirSync(REG_TEMP_UPLOAD_DIR, { recursive: true });
+}
+
+const registrationStorage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, file.fieldname === 'face_photo' ? FACE_UPLOAD_DIR : REG_TEMP_UPLOAD_DIR);
+  },
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname || (file.fieldname === 'face_photo' ? '.jpg' : '.pdf')).toLowerCase() || '.jpg';
+    const safeRandom = crypto.randomBytes(16).toString('hex');
+    const prefix = file.fieldname === 'face_photo' ? 'face' : 'aadhaar';
+    cb(null, `${prefix}-${Date.now()}-${safeRandom}${ext}`);
+  },
+});
+
+const uploadRegistrationFiles = multer({
+  storage: registrationStorage,
+  fileFilter: (req, file, cb) => {
+    if (file.fieldname === 'face_photo') {
+      if (!IMAGE_MIMES.has(file.mimetype)) {
+        return cb(new AppError('Live face scan must be an image (JPG, PNG, or WEBP).', 400));
+      }
+      return cb(null, true);
+    }
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (!ALLOWED_MIME_TYPES.has(file.mimetype) || !ALLOWED_EXTENSIONS.has(ext)) {
+      return cb(new AppError('Aadhaar card must be a PDF, JPG, JPEG, PNG, or WEBP file.', 400));
+    }
+    return cb(null, true);
+  },
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10 MB max per file
+    files: 2,
+  },
+});
+
 module.exports = {
   uploadDocument,
   uploadFacePhoto,
+  uploadRegistrationFiles,
   verifyUploadedFileSignature,
   PRIVATE_UPLOAD_DIR,
   FACE_UPLOAD_DIR,
+  REG_TEMP_UPLOAD_DIR,
 };

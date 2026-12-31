@@ -24,6 +24,12 @@ const {
 } = require('../utils/securityConfig');
 const { verifyUploadedFileSignature } = require('../middleware/uploadMiddleware');
 const { FILE_QUERY_TOKEN_RE } = require('../middleware/authMiddleware');
+const {
+  isValidVerhoeff,
+  computeVerhoeffCheckDigit,
+  detectDocumentTamperHints,
+  verifyAadhaarProfileMatch,
+} = require('../utils/aadhaarVerifier');
 const securityService = require('../services/securityService');
 
 test('Security validators reject disposable emails, weak passwords, and fake ID formats', () => {
@@ -36,12 +42,17 @@ test('Security validators reject disposable emails, weak passwords, and fake ID 
   assert.equal(validateStrongPassword('alllowercase123!').valid, false);
   assert.equal(validateStrongPassword('GvnVault#92K').valid, true);
 
-  // Aadhaar rules
+  // Aadhaar rules (including UIDAI Verhoeff mathematical checksum)
+  const validAadhaar = `43218765901${computeVerhoeffCheckDigit('43218765901')}`;
+  const formattedValidAadhaar = `${validAadhaar.slice(0, 4)} ${validAadhaar.slice(4, 8)} ${validAadhaar.slice(8)}`;
   assert.equal(validateIdNumber('aadhaar', '123456789012').valid, false); // starts with 1
   assert.equal(validateIdNumber('aadhaar', '222222222222').valid, false); // repeated digits
   assert.equal(validateIdNumber('aadhaar', 'AMB-003').valid, false);
-  assert.equal(validateIdNumber('aadhaar', '4321 8765 9012').valid, true);
-  assert.equal(validateIdNumber('aadhaar', '4321 8765 9012').normalized, '432187659012');
+  assert.equal(validateIdNumber('aadhaar', '432187659010').valid, validAadhaar.endsWith('0'));
+  assert.equal(isValidVerhoeff(validAadhaar), true);
+  assert.equal(isValidVerhoeff(`43218765901${(Number(validAadhaar[11]) + 1) % 10}`), false);
+  assert.equal(validateIdNumber('aadhaar', formattedValidAadhaar).valid, true);
+  assert.equal(validateIdNumber('aadhaar', formattedValidAadhaar).normalized, validAadhaar);
 
   // PAN rules
   assert.equal(validateIdNumber('pan', '12345').valid, false);
@@ -149,4 +160,81 @@ test('IP risk scorer flags repeated failures and multi-account IP abuse', () => 
   assert.equal(securityService.computeIpRiskScore({ failedLogins: 0, distinctAccounts: 1, requestCount: 10 }), 0);
   assert.ok(securityService.computeIpRiskScore({ failedLogins: 6, distinctAccounts: 3, requestCount: 50 }) >= 45);
   assert.equal(securityService.computeIpRiskScore({ failedLogins: 10, distinctAccounts: 5, requestCount: 600, isBlocked: true }), 100);
+});
+
+test('Aadhaar verifier checks Verhoeff, profile fields, printed email mismatch, and tamper markers', () => {
+  const validAadhaar = `23456789012${computeVerhoeffCheckDigit('23456789012')}`;
+  const spaced = `${validAadhaar.slice(0, 4)} ${validAadhaar.slice(4, 8)} ${validAadhaar.slice(8)}`;
+  const sampleOcr = `Government of India\nUnique Identification Authority of India\nArjun Sharma\nDOB: 14/05/1995\nMale\n${spaced}`;
+
+  // Valid standard Aadhaar (no email printed -> passes with honest disclaimer & OTP required)
+  const okRes = verifyAadhaarProfileMatch({
+    ocrText: sampleOcr,
+    extractedData: { date_matches: ['1995-05-14'], aadhaar_match: validAadhaar },
+    enteredProfile: { full_name: 'Arjun Sharma', dob: '1995-05-14', id_number: validAadhaar, email: 'arjun@gmail.com' },
+  });
+  assert.equal(okRes.passed, true);
+  assert.equal(okRes.checks.find((c) => c.key === 'email_check').status, 'not_printed_on_card');
+
+  // Wrong name must block
+  const badName = verifyAadhaarProfileMatch({
+    ocrText: sampleOcr,
+    extractedData: { date_matches: ['1995-05-14'], aadhaar_match: validAadhaar },
+    enteredProfile: { full_name: 'Fake Scammer', dob: '1995-05-14', id_number: validAadhaar, email: 'arjun@gmail.com' },
+  });
+  assert.equal(badName.passed, false);
+  assert.equal(badName.checks.find((c) => c.key === 'name_match').passed, false);
+
+  // Wrong DOB must block
+  const badDob = verifyAadhaarProfileMatch({
+    ocrText: sampleOcr,
+    extractedData: { date_matches: ['1995-05-14'], aadhaar_match: validAadhaar },
+    enteredProfile: { full_name: 'Arjun Sharma', dob: '1990-01-01', id_number: validAadhaar, email: 'arjun@gmail.com' },
+  });
+  assert.equal(badDob.passed, false);
+  assert.equal(badDob.checks.find((c) => c.key === 'dob_match').passed, false);
+
+  // Printed email mismatch must block (catches edited/swapped email on document)
+  const badEmail = verifyAadhaarProfileMatch({
+    ocrText: `${sampleOcr}\nEmail: realowner@gmail.com`,
+    extractedData: { date_matches: ['1995-05-14'], aadhaar_match: validAadhaar },
+    enteredProfile: { full_name: 'Arjun Sharma', dob: '1995-05-14', id_number: validAadhaar, email: 'attacker@gmail.com' },
+  });
+  assert.equal(badEmail.passed, false);
+  assert.equal(badEmail.checks.find((c) => c.key === 'email_check').passed, false);
+
+  // Editing software fingerprint metadata detection
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gvn-tamper-'));
+  try {
+    const editedPdf = path.join(tmpDir, 'edited.pdf');
+    fs.writeFileSync(editedPdf, Buffer.from('%PDF-1.7\n<< /Producer (Adobe Photoshop 2026) >>\n%%EOF'));
+    const tamper = detectDocumentTamperHints(editedPdf, 'application/pdf');
+    assert.equal(tamper.suspicious, true);
+    assert.ok(tamper.markers.includes('Adobe Photoshop'));
+
+    const cleanPdf = path.join(tmpDir, 'clean.pdf');
+    fs.writeFileSync(cleanPdf, Buffer.from('%PDF-1.7\n<< /Producer (UIDAI e-Aadhaar) >>\n%%EOF'));
+    assert.equal(detectDocumentTamperHints(cleanPdf, 'application/pdf').suspicious, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Direct POST /api/auth/register bypass is blocked without Aadhaar + Email OTP flow', async () => {
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  try {
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'bypass@gmail.com' }),
+    });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.equal(body.success, false);
+    assert.equal(body.details?.requires_aadhaar_otp, true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

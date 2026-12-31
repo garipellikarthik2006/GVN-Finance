@@ -69,7 +69,10 @@ const LV = {
     if (contentType.includes('application/json')) {
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.message || 'Request failed');
+        const err = new Error(data.message || 'Request failed');
+        err.status = res.status;
+        if (data.details) err.details = data.details;
+        throw err;
       }
       return data;
     }

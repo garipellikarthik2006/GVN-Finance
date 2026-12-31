@@ -3,7 +3,7 @@ const rateLimit = require('express-rate-limit');
 const authController = require('../controllers/authController');
 const { protect } = require('../middleware/authMiddleware');
 const { requireRole } = require('../middleware/roleMiddleware');
-const { uploadFacePhoto } = require('../middleware/uploadMiddleware');
+const { uploadFacePhoto, uploadRegistrationFiles } = require('../middleware/uploadMiddleware');
 
 const router = express.Router();
 
@@ -23,6 +23,17 @@ const optionalFaceUpload = (req, res, next) => {
 };
 
 router.post('/register', authLimiter, optionalFaceUpload, authController.registerBorrower);
+router.post(
+  '/register/verify-aadhaar',
+  authLimiter,
+  uploadRegistrationFiles.fields([
+    { name: 'aadhaar_document', maxCount: 1 },
+    { name: 'face_photo', maxCount: 1 },
+  ]),
+  authController.verifyAadhaarAndSendOtp
+);
+router.post('/register/resend-otp', authLimiter, authController.resendRegistrationOtp);
+router.post('/register/confirm-otp', authLimiter, authController.confirmRegistrationOtp);
 router.post('/login/borrower', authLimiter, authController.loginBorrower);
 router.post('/login/lender', authLimiter, authController.loginLender);
 router.post('/forgot-password', authLimiter, authController.requestPasswordReset);

@@ -489,3 +489,32 @@ CREATE TABLE IF NOT EXISTS ip_activity (
   KEY idx_ip_last_seen (last_seen_at),
   KEY idx_ip_flagged (is_flagged, risk_score)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 17. REGISTRATION VERIFICATIONS (Pending Aadhaar + Email OTP Sessions)
+CREATE TABLE IF NOT EXISTS registration_verifications (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  verification_token VARCHAR(64) NOT NULL,
+  email VARCHAR(160) NOT NULL,
+  mobile VARCHAR(24) NOT NULL,
+  id_number_norm VARCHAR(64) NOT NULL,
+  otp_hash VARCHAR(64) NOT NULL,
+  otp_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  otp_expires_at DATETIME NOT NULL,
+  resend_count TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  last_sent_at DATETIME NOT NULL,
+  aadhaar_file_path VARCHAR(500) NOT NULL,
+  aadhaar_original_name VARCHAR(255) NOT NULL,
+  aadhaar_mime_type VARCHAR(100) NOT NULL,
+  aadhaar_file_size INT UNSIGNED NOT NULL,
+  aadhaar_file_hash VARCHAR(64) NOT NULL,
+  face_photo_path VARCHAR(500) NULL,
+  profile_payload JSON NOT NULL,
+  verification_report JSON NOT NULL,
+  ip_address VARCHAR(45) NULL,
+  status ENUM('Pending','Verified','Expired','Locked') NOT NULL DEFAULT 'Pending',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_reg_ver_token (verification_token),
+  KEY idx_reg_ver_email (email),
+  KEY idx_reg_ver_status (status, otp_expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

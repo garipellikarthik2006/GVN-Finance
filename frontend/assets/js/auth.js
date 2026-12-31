@@ -118,8 +118,55 @@ document.addEventListener('DOMContentLoaded', () => {
     faceScanner = new LVFaceScanner('regFaceScannerContainer');
   }
 
-  // Borrower Registration Submit
+  // Borrower 2-Step Registration: Step 1 (Aadhaar + OCR + Tamper + Selfie) -> Step 2 (Email OTP)
   const regForm = document.getElementById('borrowerRegisterForm');
+  const otpSection = document.getElementById('regOtpSection');
+  const otpForm = document.getElementById('regOtpForm');
+  const reportEl = document.getElementById('aadhaarVerifyReport');
+  const passedBannerEl = document.getElementById('otpAadhaarPassedBanner');
+  let activeVerificationToken = null;
+  let otpCountdownTimer = null;
+
+  function renderVerificationChecks(targetEl, verification) {
+    if (!targetEl || !verification) return;
+    const checks = Array.isArray(verification.checks) ? verification.checks : [];
+    const passed = Boolean(verification.passed);
+    targetEl.classList.remove('hidden');
+    targetEl.style.borderLeft = `4px solid ${passed ? 'var(--success)' : 'var(--danger)'}`;
+    targetEl.innerHTML = `
+      <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;color:${passed ? 'var(--success)' : 'var(--danger)'};">
+        ${passed ? 'Aadhaar Profile Verification Passed' : 'Aadhaar Verification Blocked Registration'}
+      </div>
+      <div style="display:grid;gap:6px;font-size:12.5px;">
+        ${checks.map((c) => `
+          <div style="display:flex;gap:8px;align-items:flex-start;">
+            <span style="font-weight:700;color:${c.passed ? 'var(--success)' : 'var(--danger)'};">${c.passed ? '✓' : '✕'}</span>
+            <div><strong>${LV.escapeHtml(c.label)}:</strong> <span class="text-muted">${LV.escapeHtml(c.detail || '')}</span></div>
+          </div>
+        `).join('')}
+      </div>
+      ${verification.uidai_linkage_disclaimer ? `<div class="text-muted" style="font-size:11px;margin-top:10px;border-top:1px solid var(--border);padding-top:8px;">${LV.escapeHtml(verification.uidai_linkage_disclaimer)}</div>` : ''}
+    `;
+  }
+
+  function startOtpTimer(seconds = 600, metaText = '') {
+    clearInterval(otpCountdownTimer);
+    let left = Math.max(0, Number(seconds) || 600);
+    const metaEl = document.getElementById('regOtpMeta');
+    const tick = () => {
+      if (!metaEl) return;
+      const m = Math.floor(left / 60);
+      const s = String(left % 60).padStart(2, '0');
+      metaEl.textContent = left > 0
+        ? `${metaText} Expires in ${m}:${s}.`
+        : 'OTP expired. Click "Resend OTP" or re-verify your Aadhaar card.';
+      if (left <= 0) clearInterval(otpCountdownTimer);
+      left -= 1;
+    };
+    tick();
+    otpCountdownTimer = setInterval(tick, 1000);
+  }
+
   regForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const ok = LVValidator.validateRequired(regForm, {
@@ -132,39 +179,117 @@ document.addEventListener('DOMContentLoaded', () => {
       occupation: { required: true },
       monthly_income: { required: true },
       id_type: { required: true },
-      id_number: { required: true, minLen: 4 },
+      id_number: { required: true, minLen: 12 },
       emergency_contact_name: { required: true },
       emergency_contact_phone: { required: true, phone: true },
     });
     if (!ok) return;
 
-    const faceBlob = faceScanner?.getBlob();
-    if (faceScanner && !faceBlob) {
-      LV.toast('Please complete the Live Face Scan before creating your account.', 'warning');
+    const aadhaarInput = document.getElementById('regAadhaarFile');
+    if (!aadhaarInput?.files || aadhaarInput.files.length === 0) {
+      LV.toast('Please upload your Aadhaar card (PDF or image) to verify your identity.', 'warning');
+      aadhaarInput?.focus();
       return;
     }
 
-    const btn = regForm.querySelector('button[type="submit"]');
+    const faceBlob = faceScanner?.getBlob();
+    if (faceScanner && !faceBlob) {
+      LV.toast('Please complete the Live Face Scan before verifying your Aadhaar card.', 'warning');
+      return;
+    }
+
+    const btn = document.getElementById('regVerifyAadhaarBtn') || regForm.querySelector('button[type="submit"]');
     btn.disabled = true;
-    btn.textContent = 'Creating Account...';
+    btn.textContent = 'Scanning Aadhaar & Verifying Details...';
+    reportEl?.classList.add('hidden');
     try {
       const formData = new FormData(regForm);
       if (faceBlob) {
         formData.append('face_photo', faceBlob, 'face-scan.jpg');
       }
-      const data = await LV.request('/auth/register', {
+      const data = await LV.request('/auth/register/verify-aadhaar', {
         method: 'POST',
         body: formData,
       });
+      activeVerificationToken = data.verification_token;
+      regForm.classList.add('hidden');
+      otpSection?.classList.remove('hidden');
+      renderVerificationChecks(passedBannerEl, data.verification);
+      const deliveryNote = data.email_delivered
+        ? `OTP sent to ${data.email_masked}.`
+        : `Dev mode (SMTP unset): check server console for the OTP issued for ${data.email_masked}.`;
+      startOtpTimer(data.expires_in_seconds || 600, deliveryNote);
+      LV.toast(data.message, 'success');
+      document.getElementById('regOtpInput')?.focus();
+    } catch (err) {
+      if (err.details?.verification) {
+        renderVerificationChecks(reportEl, err.details.verification);
+      }
+      LV.toast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Step 1: Verify Aadhaar & Send Email OTP';
+    }
+  });
+
+  otpForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const otp = String(document.getElementById('regOtpInput')?.value || '').trim();
+    if (!activeVerificationToken) {
+      LV.toast('Verification session missing. Please verify your Aadhaar card again.', 'warning');
+      return;
+    }
+    if (!/^\d{6}$/.test(otp)) {
+      LV.toast('Please enter the 6-digit numeric OTP sent to your email.', 'warning');
+      return;
+    }
+
+    const btn = document.getElementById('regConfirmOtpBtn');
+    btn.disabled = true;
+    btn.textContent = 'Verifying OTP & Creating Account...';
+    try {
+      const data = await LV.request('/auth/register/confirm-otp', {
+        method: 'POST',
+        body: JSON.stringify({ verification_token: activeVerificationToken, otp }),
+      });
+      clearInterval(otpCountdownTimer);
       LV.setSession(data.token, data.user);
-      LV.toast('Account registered successfully!', 'success');
+      LV.toast('Aadhaar & Email OTP verified! Account created.', 'success');
       const intentApply = new URLSearchParams(location.search).get('intent') === 'apply' || Boolean(localStorage.getItem('lv_prefill_loan'));
       window.location.href = intentApply ? '/borrower/apply-loan.html?prefill=1' : '/borrower/dashboard.html';
     } catch (err) {
       LV.toast(err.message, 'error');
       btn.disabled = false;
-      btn.textContent = 'Create Borrower Account';
+      btn.textContent = 'Step 2: Verify OTP & Create Verified Account';
     }
+  });
+
+  document.getElementById('regResendOtpBtn')?.addEventListener('click', async () => {
+    if (!activeVerificationToken) return;
+    const btn = document.getElementById('regResendOtpBtn');
+    btn.disabled = true;
+    try {
+      const data = await LV.request('/auth/register/resend-otp', {
+        method: 'POST',
+        body: JSON.stringify({ verification_token: activeVerificationToken }),
+      });
+      const deliveryNote = data.email_delivered
+        ? `New OTP sent to ${data.email_masked}.`
+        : `Dev mode (SMTP unset): check server console for the new OTP issued for ${data.email_masked}.`;
+      startOtpTimer(data.expires_in_seconds || 600, deliveryNote);
+      LV.toast(data.message, 'success');
+    } catch (err) {
+      LV.toast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('regEditDetailsBtn')?.addEventListener('click', () => {
+    clearInterval(otpCountdownTimer);
+    activeVerificationToken = null;
+    otpSection?.classList.add('hidden');
+    regForm?.classList.remove('hidden');
   });
 
   // Password Reset Modal Logic
