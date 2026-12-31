@@ -54,10 +54,30 @@ const LV = {
       headers.Authorization = `Bearer ${token}`;
     }
 
-    const res = await fetch(`${this.API_BASE}${endpoint}`, {
-      ...options,
-      headers,
-    });
+    const isHeavyEndpoint = /\/(verify-aadhaar|documents\/upload|face-match|rescan)/.test(endpoint);
+    const timeoutMs = options.timeoutMs || (isHeavyEndpoint ? 90000 : 30000);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    let res;
+    try {
+      res = await fetch(`${this.API_BASE}${endpoint}`, {
+        ...options,
+        headers,
+        signal: controller.signal,
+      });
+    } catch (fetchErr) {
+      if (fetchErr?.name === 'AbortError') {
+        throw new Error(
+          isHeavyEndpoint
+            ? 'Verification took too long on the server. Please try again with a smaller, clearer Aadhaar image or PDF.'
+            : 'Request timed out. Please check your connection and try again.'
+        );
+      }
+      throw fetchErr;
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (res.status === 401 && !endpoint.startsWith('/auth/login')) {
       this.clearSession();

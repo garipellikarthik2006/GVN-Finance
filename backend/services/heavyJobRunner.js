@@ -2,7 +2,7 @@ const { fork } = require('child_process');
 const path = require('path');
 
 const WORKER_SCRIPT = path.resolve(__dirname, 'heavyJobWorker.js');
-const DEFAULT_TIMEOUT_MS = 120 * 1000;
+const DEFAULT_TIMEOUT_MS = 55 * 1000;
 
 // Serialize all heavy ML/OCR jobs so peak memory never doubles under concurrent requests
 let queueChain = Promise.resolve();

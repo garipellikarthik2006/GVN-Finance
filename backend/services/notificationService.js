@@ -46,8 +46,9 @@ function getTransporter() {
       user: cfg.user,
       pass: cfg.pass,
     },
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 8000,
   });
   transporterKey = cacheKey;
   return transporter;
@@ -122,8 +123,98 @@ async function verifyEmailConnection() {
   }
 }
 
+function getHttpEmailProvider() {
+  const resendKey = String(process.env.RESEND_API_KEY || '').trim();
+  if (resendKey) {
+    return {
+      provider: 'resend',
+      apiKey: resendKey,
+      from: String(process.env.RESEND_FROM || process.env.SMTP_FROM || 'GVN Finance <onboarding@resend.dev>').trim(),
+    };
+  }
+  const brevoKey = String(process.env.BREVO_API_KEY || '').trim();
+  if (brevoKey) {
+    const rawFrom = String(process.env.BREVO_FROM || process.env.SMTP_FROM || process.env.SMTP_USER || '').trim();
+    const angleMatch = rawFrom.match(/^"?([^"<]+)"?\s*<([^>]+)>$/);
+    return {
+      provider: 'brevo',
+      apiKey: brevoKey,
+      senderName: angleMatch ? angleMatch[1].trim() : 'GVN Finance',
+      senderEmail: angleMatch ? angleMatch[2].trim() : rawFrom,
+    };
+  }
+  return null;
+}
+
+async function sendViaHttpApi(providerCfg, { to, subject, text, html }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    if (providerCfg.provider === 'resend') {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${providerCfg.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: providerCfg.from,
+          to: [to],
+          subject,
+          text,
+          html,
+        }),
+        signal: controller.signal,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { delivered: false, provider: 'resend', error: body?.message || `Resend HTTP ${res.status}` };
+      }
+      return { delivered: true, provider: 'resend', messageId: body?.id || null };
+    }
+
+    if (providerCfg.provider === 'brevo') {
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': providerCfg.apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: providerCfg.senderName, email: providerCfg.senderEmail },
+          to: [{ email: to }],
+          subject,
+          textContent: text,
+          htmlContent: html,
+        }),
+        signal: controller.signal,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { delivered: false, provider: 'brevo', error: body?.message || `Brevo HTTP ${res.status}` };
+      }
+      return { delivered: true, provider: 'brevo', messageId: body?.messageId || null };
+    }
+    return { delivered: false, error: 'Unsupported HTTP email provider' };
+  } catch (err) {
+    return { delivered: false, provider: providerCfg.provider, error: err.message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function sendEmailSafe({ to, subject, text, html = null, title = null, category = 'Notification', highlightCode = null, attachments = [] }) {
   if (!to) return { delivered: false, fallback: true };
+  const renderedHtml = html || buildEmailHtml({ title: title || subject, category, message: text, highlightCode });
+
+  // Prefer HTTPS email API (port 443) when configured — works on Render Free where SMTP 465/587 are blocked
+  const httpProvider = getHttpEmailProvider();
+  if (httpProvider && (!Array.isArray(attachments) || attachments.length === 0)) {
+    const res = await sendViaHttpApi(httpProvider, { to, subject, text, html: renderedHtml });
+    if (res.delivered) return res;
+    console.error(`HTTP email (${httpProvider.provider}) delivery failed:`, res.error);
+  }
+
   const mailer = getTransporter();
   if (!mailer) {
     console.log(`[DEV EMAIL FALLBACK] To: ${to} | Subject: ${subject}\n${text}`);
@@ -136,7 +227,7 @@ async function sendEmailSafe({ to, subject, text, html = null, title = null, cat
       to,
       subject,
       text,
-      html: html || buildEmailHtml({ title: title || subject, category, message: text, highlightCode }),
+      html: renderedHtml,
       ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
     });
     return { delivered: true, messageId: info.messageId };

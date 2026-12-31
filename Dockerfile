@@ -8,7 +8,8 @@ RUN npm ci --omit=dev
 COPY backend ./backend
 COPY frontend ./frontend
 
-RUN mkdir -p backend/uploads backend/.tessdata-cache
+RUN mkdir -p backend/uploads backend/.tessdata-cache \
+  && node -e "const T=require('tesseract.js'); (async()=>{const w=await T.createWorker('eng',1,{cachePath:'/app/backend/.tessdata-cache',logger:()=>{}}); await w.terminate(); console.log('Pre-warmed Tesseract eng.traineddata');})().catch(e=>console.warn('Tessdata pre-warm skipped:',e.message));"
 
 ENV NODE_ENV=production
 ENV PORT=5000

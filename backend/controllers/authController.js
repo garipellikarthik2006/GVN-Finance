@@ -216,16 +216,22 @@ const verifyAadhaarAndSendOtp = asyncHandler(async (req, res) => {
     }
 
     // 1. Extract text from Aadhaar card FIRST inside an isolated worker (exits immediately to free WASM RAM)
+    const ocrStart = Date.now();
     let ocrText = '';
     let ocrConfidence = null;
     const ocrEnabled = String(process.env.OCR_ENABLED || 'true').toLowerCase() !== 'false';
-    const ocrRes = await runHeavyJob('extractRegistrationAadhaarText', {
-      filePath: aadhaarFile.path,
-      mimeType: aadhaarFile.mimetype,
-      ocrEnabled,
-    });
+    const ocrRes = await runHeavyJob(
+      'extractRegistrationAadhaarText',
+      {
+        filePath: aadhaarFile.path,
+        mimeType: aadhaarFile.mimetype,
+        ocrEnabled,
+      },
+      { timeoutMs: 40000 }
+    );
     ocrText = ocrRes?.text || '';
     ocrConfidence = ocrRes?.confidence ?? null;
+    console.log(`[AadhaarVerify] OCR completed in ${Date.now() - ocrStart}ms (chars=${ocrText.length}, conf=${ocrConfidence})`);
 
     const extractedData = verificationService.extractStructuredFields(ocrText, ocrConfidence);
 
@@ -273,17 +279,23 @@ const verifyAadhaarAndSendOtp = asyncHandler(async (req, res) => {
     let selfieConfidence = null;
     let faceMatch = null;
     if (faceFile) {
+      const faceStart = Date.now();
       try {
-        faceMatch = await runHeavyJob('compareSelfieWithIdDocument', {
-          selfiePath: path.resolve(faceFile.path),
-          selfieMime: faceFile.mimetype,
-          documentPath: path.resolve(aadhaarFile.path),
-          documentMime: aadhaarFile.mimetype,
-          documentName: aadhaarFile.originalname.slice(0, 255),
-        });
+        faceMatch = await runHeavyJob(
+          'compareSelfieWithIdDocument',
+          {
+            selfiePath: path.resolve(faceFile.path),
+            selfieMime: faceFile.mimetype,
+            documentPath: path.resolve(aadhaarFile.path),
+            documentMime: aadhaarFile.mimetype,
+            documentName: aadhaarFile.originalname.slice(0, 255),
+          },
+          { timeoutMs: 35000 }
+        );
         selfieConfidence = faceMatch?.selfie_confidence ?? null;
+        console.log(`[AadhaarVerify] Face match completed in ${Date.now() - faceStart}ms (status=${faceMatch?.status})`);
       } catch (err) {
-        console.warn('Registration face match skipped:', err.message);
+        console.warn(`[AadhaarVerify] Face match skipped after ${Date.now() - faceStart}ms:`, err.message);
       }
     }
 

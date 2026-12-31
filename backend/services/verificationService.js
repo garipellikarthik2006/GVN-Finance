@@ -240,10 +240,10 @@ async function preprocessImageBuffer(input) {
   try {
     const img = await JimpLib.read(input);
     const w = img.bitmap?.width || img.width || 0;
-    if (w > 0 && w < 900) {
-      img.resize({ w: 1050 });
-    } else if (w > 1500) {
-      img.resize({ w: 1400 });
+    if (w > 0 && w < 850) {
+      img.resize({ w: 960 });
+    } else if (w > 1150) {
+      img.resize({ w: 1100 });
     }
     img.greyscale().normalize().contrast(0.35);
     return await img.getBuffer('image/png');
@@ -273,8 +273,12 @@ async function runTesseractDualPass(input) {
     let bestText = (pass1?.data?.text || '').trim();
     let bestConf = Number(pass1?.data?.confidence || 0);
 
-    // Pass 2: Sparse text mode (PSM 11) for ID cards / receipts if Pass 1 was weak
-    if (bestText.length < 30 || bestConf < 55) {
+    // Pass 2: Sparse text mode (PSM 11) ONLY when Pass 1 produced sparse/unreadable text
+    // (saves ~50% CPU time on Render Free 0.1 CPU containers)
+    const hasUsefulStructure =
+      /\b(?:\d{4}|[xX]{4})[\s-]?(?:\d{4}|[xX]{4})[\s-]?\d{4}\b/.test(bestText) ||
+      /aadhaar|aadhar|uidai|government of india|dob|year of birth/i.test(bestText);
+    if (bestText.length < 25 || (!hasUsefulStructure && bestConf < 55)) {
       await worker.setParameters({ tessedit_pageseg_mode: '11' });
       const pass2 = await worker.recognize(prepared);
       const text2 = (pass2?.data?.text || '').trim();
