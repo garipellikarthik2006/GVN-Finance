@@ -189,6 +189,12 @@ const createOnlinePaymentOrder = asyncHandler(async (req, res) => {
   if (!['Active', 'Overdue'].includes(loan.status)) {
     throw new AppError(`Cannot initiate payment on loan with status "${loan.status}".`, 400);
   }
+  if (scheduleId) {
+    const schRows = await query('SELECT id FROM payment_schedules WHERE id = ? AND loan_id = ? LIMIT 1', [scheduleId, loanId]);
+    if (schRows.length === 0) {
+      throw new AppError('Invalid payment schedule reference for this loan.', 400);
+    }
+  }
 
   const totalOutstanding = addMoney(loan.principal_outstanding, loan.interest_outstanding);
   if (roundMoney(amount) > addMoney(totalOutstanding, 0.01)) {

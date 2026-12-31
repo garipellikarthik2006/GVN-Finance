@@ -29,6 +29,7 @@ router.post('/forgot-password', authLimiter, authController.requestPasswordReset
 router.post('/reset-password', authLimiter, authController.resetPassword);
 
 router.get('/me', protect, authController.getCurrentUser);
+router.post('/logout', protect, authController.logoutHandler);
 router.put('/settings', protect, requireRole('admin'), authController.updateLenderSettings);
 router.get('/email-status', protect, requireRole('admin'), authController.getEmailStatusHandler);
 router.post('/test-email', protect, requireRole('admin'), authController.sendTestEmailHandler);

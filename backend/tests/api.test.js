@@ -2,6 +2,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const app = require('../server');
+const { pool } = require('../config/database');
+
+test.after(async () => {
+  await pool.end().catch(() => {});
+});
 
 function startTestServer() {
   return new Promise((resolve) => {
@@ -40,6 +45,7 @@ test('HTTP layer: serves frontend pages, protects private APIs with 401, and ret
       ['/admin/documents.html', 'documentsPagination'],
       ['/admin/loans.html', 'loansPagination'],
       ['/admin/payments.html', 'transactionsPagination'],
+      ['/admin/security.html', 'securityEventsPagination'],
       ['/borrower/my-loans.html', 'loansPagination'],
       ['/borrower/payments.html', 'transactionsPagination'],
       ['/borrower/profile.html', 'profileAutoPayWrap'],
@@ -55,7 +61,7 @@ test('HTTP layer: serves frontend pages, protects private APIs with 401, and ret
     assert.equal(privRes.status, 404);
 
     // 3. Protected routes require JWT (401 without token)
-    for (const path of ['/api/borrowers', '/api/loans', '/api/applications', '/api/payments/transactions', '/api/reminders', '/api/reports/dashboard', '/api/reports/audit-logs']) {
+    for (const path of ['/api/borrowers', '/api/loans', '/api/applications', '/api/payments/transactions', '/api/reminders', '/api/reports/dashboard', '/api/reports/audit-logs', '/api/security/overview', '/api/security/ips', '/api/security/events']) {
       const res = await fetch(`${baseUrl}${path}`);
       assert.equal(res.status, 401, `Expected 401 for unauthenticated ${path}`);
     }

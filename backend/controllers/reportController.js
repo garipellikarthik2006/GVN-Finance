@@ -406,7 +406,11 @@ async function buildReportData(reportType, { fromDate, toDate, borrowerId, statu
 
 function escapeCSV(val) {
   if (val === null || val === undefined) return '';
-  const str = String(val);
+  let str = String(val);
+  // Neutralize CSV formula injection (Excel / Google Sheets DDE payloads)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

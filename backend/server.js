@@ -8,7 +8,9 @@ require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { testConnection, query } = require('./config/database');
 const { initDatabase } = require('./database/init');
 const { ensureOnlinePaymentSchema } = require('./database/migratePayments');
+const { ensureSecuritySchema } = require('./database/migrateSecurity');
 const { notFoundHandler, errorHandler } = require('./middleware/errorMiddleware');
+const { ipSecurityMiddleware, extraSecurityHeaders } = require('./middleware/securityMiddleware');
 const { startReminderJob } = require('./jobs/reminderJob');
 
 const authRoutes = require('./routes/authRoutes');
@@ -20,8 +22,12 @@ const loanRoutes = require('./routes/loanRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const reminderRoutes = require('./routes/reminderRoutes');
 const reportRoutes = require('./routes/reportRoutes');
+const securityRoutes = require('./routes/securityRoutes');
 
 const app = express();
+
+// Hide framework signature header
+app.disable('x-powered-by');
 
 // Trust first reverse proxy hop (Nginx, Railway, Render, Cloudflare Tunnel)
 app.set('trust proxy', 1);
@@ -84,6 +90,8 @@ app.use(
   })
 );
 
+app.use(extraSecurityHeaders);
+
 app.use(
   cors({
     origin: process.env.APP_URL || true,
@@ -93,6 +101,9 @@ app.use(
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+
+// Global IP firewall & continuous IP monitoring
+app.use(ipSecurityMiddleware);
 
 // General API rate limiter
 app.use(
@@ -105,13 +116,18 @@ app.use(
   })
 );
 
-// Health Check
+// Health Check (avoid leaking raw DB host/error details in production)
 app.get('/api/health', async (req, res) => {
   try {
     await testConnection();
     res.json({ success: true, status: 'healthy', database: 'connected', timestamp: new Date().toISOString() });
   } catch (err) {
-    res.status(503).json({ success: false, status: 'degraded', database: 'disconnected', error: err.message });
+    res.status(503).json({
+      success: false,
+      status: 'degraded',
+      database: 'disconnected',
+      error: process.env.NODE_ENV === 'production' ? 'Database connection unavailable.' : err.message,
+    });
   }
 });
 
@@ -125,6 +141,7 @@ app.use('/api/loans', loanRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/reminders', reminderRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/security', securityRoutes);
 
 // Static Frontend (Pure HTML/CSS/JS) — private uploads are NEVER exposed statically
 const frontendDir = path.resolve(__dirname, '../frontend');
@@ -159,6 +176,7 @@ if (require.main === module) {
         }
       }
       await ensureOnlinePaymentSchema();
+      await ensureSecuritySchema();
       await startReminderJob();
     } catch (err) {
       console.warn('MySQL not yet connected:', err?.code || '', err?.message || err);

@@ -3,6 +3,7 @@ const path = require('path');
 const mysql = require('mysql2/promise');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 const { ensureSingleAdmin } = require('./setupAdmin');
+const { ensureSecuritySchema } = require('./migrateSecurity');
 const { dbConfig } = require('../config/database');
 
 async function initDatabase() {
@@ -34,6 +35,7 @@ async function initDatabase() {
     await connection.end();
   }
 
+  await ensureSecuritySchema();
   await ensureSingleAdmin();
 }
 

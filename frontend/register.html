@@ -121,8 +121,9 @@
               <input type="text" name="emergency_contact_relation" class="form-control" value="Family" />
             </div>
             <div class="form-group">
-              <label class="form-label">Password (min 8 chars) <span class="req">*</span></label>
-              <input type="password" name="password" class="form-control" minlength="8" required />
+              <label class="form-label">Password (strong, min 8 chars) <span class="req">*</span></label>
+              <input type="password" name="password" class="form-control" minlength="8" placeholder="Aa1@..." required />
+              <div class="text-muted" style="font-size:11px;margin-top:3px;">Include uppercase, lowercase, number, and special character.</div>
               <div class="field-error"></div>
             </div>
             <div class="form-group form-full mt-2">

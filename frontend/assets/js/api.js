@@ -333,6 +333,7 @@ const LV = {
       { key: 'documents', label: 'Document & OCR', icon: 'scan-text', href: '/admin/documents.html' },
       { key: 'reports', label: 'Financial Reports', icon: 'bar-chart-3', href: '/admin/reports.html' },
       { key: 'audit-logs', label: 'Audit Logs', icon: 'scroll-text', href: '/admin/audit-logs.html' },
+      { key: 'security', label: 'Security & IP Monitor', icon: 'shield-alert', href: '/admin/security.html' },
       { key: 'settings', label: 'Settings', icon: 'settings', href: '/admin/settings.html' },
     ];
 
@@ -429,6 +430,11 @@ const LV = {
         confirmText: 'Sign Out',
       });
       if (ok) {
+        try {
+          await this.request('/auth/logout', { method: 'POST' });
+        } catch {
+          // Proceed with clearing local session even if server already expired token
+        }
         this.clearSession();
         window.location.href = '/login.html';
       }

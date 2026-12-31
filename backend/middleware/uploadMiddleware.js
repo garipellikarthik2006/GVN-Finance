@@ -82,9 +82,66 @@ const uploadFacePhoto = multer({
   },
 });
 
+/**
+ * Inspect actual file header magic bytes to block disguised/spoofed files
+ * (e.g., an HTML/JS/executable payload renamed to .jpg or .pdf).
+ */
+function verifyUploadedFileSignature(filePath, declaredMime = '') {
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { valid: false, reason: 'Uploaded file is missing on server.' };
+  }
+  const fd = fs.openSync(filePath, 'r');
+  const header = Buffer.alloc(12);
+  let bytesRead = 0;
+  try {
+    bytesRead = fs.readSync(fd, header, 0, 12, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (bytesRead < 4) {
+    return { valid: false, reason: 'Uploaded file is empty or corrupted.' };
+  }
+
+  const isPdf = header.slice(0, 5).toString('ascii') === '%PDF-';
+  const isJpeg = header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+  const isPng =
+    bytesRead >= 8 &&
+    header[0] === 0x89 &&
+    header[1] === 0x50 &&
+    header[2] === 0x4e &&
+    header[3] === 0x47 &&
+    header[4] === 0x0d &&
+    header[5] === 0x0a &&
+    header[6] === 0x1a &&
+    header[7] === 0x0a;
+  const isWebp =
+    bytesRead >= 12 &&
+    header.slice(0, 4).toString('ascii') === 'RIFF' &&
+    header.slice(8, 12).toString('ascii') === 'WEBP';
+
+  const mime = String(declaredMime || '').toLowerCase();
+  if (mime === 'application/pdf') {
+    return isPdf ? { valid: true, detected: 'application/pdf' } : { valid: false, reason: 'Invalid PDF file signature.' };
+  }
+  if (mime === 'image/jpeg' || mime === 'image/jpg') {
+    return isJpeg ? { valid: true, detected: 'image/jpeg' } : { valid: false, reason: 'Invalid JPEG file signature.' };
+  }
+  if (mime === 'image/png') {
+    return isPng ? { valid: true, detected: 'image/png' } : { valid: false, reason: 'Invalid PNG file signature.' };
+  }
+  if (mime === 'image/webp') {
+    return isWebp ? { valid: true, detected: 'image/webp' } : { valid: false, reason: 'Invalid WEBP file signature.' };
+  }
+  if (isPdf || isJpeg || isPng || isWebp) {
+    return { valid: true, detected: isPdf ? 'application/pdf' : isJpeg ? 'image/jpeg' : isPng ? 'image/png' : 'image/webp' };
+  }
+  return { valid: false, reason: 'File contents do not match an allowed PDF or image format.' };
+}
+
 module.exports = {
   uploadDocument,
   uploadFacePhoto,
+  verifyUploadedFileSignature,
   PRIVATE_UPLOAD_DIR,
   FACE_UPLOAD_DIR,
 };

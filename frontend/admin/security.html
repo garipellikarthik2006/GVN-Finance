@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Security &amp; IP Monitor – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <!-- Security KPIs -->
+        <section class="kpi-grid mb-4" id="securityKpiGrid">
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+          <div class="card kpi-card"><div class="skeleton skeleton-title"></div></div>
+        </section>
+
+        <!-- Active Defense-in-Depth Banner -->
+        <section class="card mb-4" style="border-left:4px solid var(--success);">
+          <div class="card-body" style="padding:16px 20px;">
+            <div class="flex justify-between items-center" style="flex-wrap:wrap;gap:12px;">
+              <div>
+                <div style="font-weight:700;font-size:14.5px;">Active Fintech Security Layers</div>
+                <div class="text-muted" style="font-size:12.5px;margin-top:4px;line-height:1.5;">
+                  Continuous IP monitoring &amp; auto-blocking (12 failed logins / 15 min) • Account brute-force lockout (5 attempts) •
+                  Duplicate Aadhaar/PAN &amp; disposable-email rejection • Multi-account same-IP fraud flags • Magic-byte upload inspection •
+                  Server-side JWT revocation • Pre-disbursement KYC &amp; biometric security gate • PII masking &amp; CSV injection protection.
+                </div>
+              </div>
+              <div class="flex gap-2" style="align-items:center;">
+                <span class="badge badge-info" id="yourIpBadge">Your IP: —</span>
+                <button id="refreshSecurityBtn" class="btn btn-outline btn-sm">
+                  <i data-lucide="refresh-cw" width="14" height="14"></i> Refresh
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Manual IP Firewall Control -->
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">IP Firewall Blocklist</div>
+              <div class="card-subtitle">Block abusive IP addresses from accessing the API or web portal (localhost &amp; your active admin IP are safeguarded)</div>
+            </div>
+          </div>
+          <div class="card-body">
+            <form id="blockIpForm" class="form-grid-3" style="align-items:end;">
+              <div class="form-group">
+                <label class="form-label">IP Address</label>
+                <input type="text" id="blockIpInput" class="form-control" placeholder="e.g., 203.0.113.45" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Reason</label>
+                <input type="text" id="blockIpReason" class="form-control" placeholder="Suspicious login attempts / fraud" required />
+              </div>
+              <div class="flex gap-2">
+                <select id="blockIpDuration" class="form-select" style="max-width:160px;">
+                  <option value="">Permanent</option>
+                  <option value="30">30 minutes</option>
+                  <option value="120">2 hours</option>
+                  <option value="1440">24 hours</option>
+                  <option value="10080">7 days</option>
+                </select>
+                <button type="submit" class="btn btn-danger btn-sm" style="white-space:nowrap;">Block IP</button>
+              </div>
+            </form>
+            <div class="table-responsive mt-4">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Blocked IP</th>
+                    <th>Source</th>
+                    <th>Reason</th>
+                    <th>Expires</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="blockedIpsBody">
+                  <tr><td colspan="5" style="text-align:center;padding:18px;" class="text-muted">No blocked IPs.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Continuous IP Activity Monitor -->
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Live IP Activity Monitor</div>
+              <div class="card-subtitle">Tracks active client IPs, failed logins, distinct accounts, and dynamic threat score</div>
+            </div>
+            <label class="flex items-center gap-2" style="font-size:12.5px;cursor:pointer;">
+              <input type="checkbox" id="flaggedOnlyToggle" />
+              <span>Flagged IPs only</span>
+            </label>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>IP Address</th>
+                  <th>Requests</th>
+                  <th>Failed Logins</th>
+                  <th>Distinct Accounts</th>
+                  <th>Risk Score</th>
+                  <th>Last Path</th>
+                  <th>Last Seen</th>
+                  <th>Firewall</th>
+                </tr>
+              </thead>
+              <tbody id="ipActivityBody">
+                <tr><td colspan="8" style="text-align:center;padding:24px;" class="text-muted">Loading IP activity...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Flagged / Locked Borrowers -->
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Flagged &amp; Locked Borrower Accounts</div>
+              <div class="card-subtitle">Accounts flagged for duplicate/suspicious IP, biometric mismatch, KYC ID edits, or brute-force lockouts</div>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Borrower</th>
+                  <th>Masked ID</th>
+                  <th>IP (Reg / Last Login)</th>
+                  <th>Biometric / Status</th>
+                  <th>Risk Reason</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="flaggedBorrowersBody">
+                <tr><td colspan="6" style="text-align:center;padding:20px;" class="text-muted">No flagged borrowers.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Security Events Table -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Security &amp; Fraud Event Log</div>
+              <div class="card-subtitle">Real-time record of failed logins, lockouts, fake ID attempts, invalid file uploads, IDOR blocks &amp; overrides</div>
+            </div>
+            <div class="flex gap-2" style="flex-wrap:wrap;">
+              <select id="eventSeverityFilter" class="form-select" style="width:140px;padding:6px 10px;">
+                <option value="">All Severities</option>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+              <input type="text" id="eventSearchInput" class="form-control" style="width:220px;padding:6px 10px;" placeholder="Filter IP, event, email..." />
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Severity</th>
+                  <th>Event Type</th>
+                  <th>Actor / Identifier</th>
+                  <th>IP Address</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="securityEventsBody">
+                <tr><td colspan="6" style="text-align:center;padding:24px;" class="text-muted">Loading security events...</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="securityEventsPagination"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script>
+    const SecState = { offset: 0, limit: 25, yourIp: '' };
+
+    function sevBadge(sev) {
+      const map = { critical: 'badge-danger', high: 'badge-danger', medium: 'badge-warning', low: 'badge-info' };
+      return `<span class="badge ${map[sev] || 'badge-neutral'}">${LV.escapeHtml(String(sev || 'low').toUpperCase())}</span>`;
+    }
+
+    async function loadAllSecurity() {
+      try {
+        const [ov, ips] = await Promise.all([
+          LV.request('/security/overview'),
+          LV.request(`/security/ips?flagged=${document.getElementById('flaggedOnlyToggle').checked ? 'true' : ''}`),
+        ]);
+        SecState.yourIp = ov.your_ip || ips.your_ip || '';
+        document.getElementById('yourIpBadge').textContent = `Your IP: ${SecState.yourIp || '—'}`;
+        renderKpis(ov.summary || {});
+        renderBlockedIps(ips.blocked_ips || []);
+        renderIpActivity(ips.rows || []);
+        renderFlaggedBorrowers(ov.flagged_borrowers || [], ov.locked_borrowers || []);
+        await loadSecurityEvents();
+      } catch (err) {
+        LV.toast(err.message, 'error');
+      }
+    }
+
+    function renderKpis(s) {
+      document.getElementById('securityKpiGrid').innerHTML = `
+        <div class="card kpi-card"><div class="kpi-label">High / Critical Alerts (24h)</div><div class="kpi-value ${s.high_alerts_24h > 0 ? 'text-danger' : ''}">${s.high_alerts_24h || 0}</div><div class="kpi-meta">${s.failed_logins_24h || 0} failed logins (24h)</div></div>
+        <div class="card kpi-card"><div class="kpi-label">Monitored IP Addresses</div><div class="kpi-value">${s.monitored_ips || 0}</div><div class="kpi-meta">${s.flagged_ips || 0} flagged suspicious</div></div>
+        <div class="card kpi-card"><div class="kpi-label">Active IP Blocks</div><div class="kpi-value">${s.blocked_ips || 0}</div><div class="kpi-meta">Firewall enforced</div></div>
+        <div class="card kpi-card"><div class="kpi-label">Fraud / KYC Alerts</div><div class="kpi-value">${s.fraud_events_total || 0}</div><div class="kpi-meta">${s.flagged_borrowers || 0} flagged • ${s.locked_borrowers || 0} locked</div></div>
+      `;
+    }
+
+    function renderBlockedIps(rows) {
+      const tbody = document.getElementById('blockedIpsBody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:18px;" class="text-muted">No blocked IP addresses right now.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map((r) => `
+        <tr>
+          <td><strong>${LV.escapeHtml(r.ip_address)}</strong></td>
+          <td><span class="badge ${r.source === 'manual' ? 'badge-warning' : 'badge-danger'}">${LV.escapeHtml(r.source)}</span></td>
+          <td>${LV.escapeHtml(r.reason)}</td>
+          <td>${r.expires_at ? LV.formatDateTime(r.expires_at) : 'Permanent'}</td>
+          <td><button class="btn btn-outline btn-sm" onclick="unblockIp('${LV.escapeHtml(r.ip_address)}')">Unblock</button></td>
+        </tr>
+      `).join('');
+    }
+
+    function renderIpActivity(rows) {
+      const tbody = document.getElementById('ipActivityBody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:22px;" class="text-muted">No IP activity recorded yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map((r) => {
+        const isSelf = r.ip_address === SecState.yourIp || r.ip_address === '127.0.0.1' || r.ip_address === '::1';
+        const scoreCls = r.risk_score >= 60 ? 'badge-danger' : r.risk_score >= 35 ? 'badge-warning' : 'badge-success';
+        return `
+          <tr>
+            <td><strong>${LV.escapeHtml(r.ip_address)}</strong> ${isSelf ? '<span class="badge badge-info" style="font-size:10px;">You</span>' : ''}</td>
+            <td>${r.request_count}</td>
+            <td>${r.failed_login_count}</td>
+            <td>${r.distinct_accounts_count}</td>
+            <td><span class="badge ${scoreCls}">${r.risk_score}/100</span></td>
+            <td style="font-size:12px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${LV.escapeHtml(r.last_path || '—')}</td>
+            <td style="font-size:12px;">${LV.formatDateTime(r.last_seen_at)}</td>
+            <td>
+              ${r.is_blocked
+                ? `<button class="btn btn-outline btn-sm" onclick="unblockIp('${LV.escapeHtml(r.ip_address)}')">Unblock</button>`
+                : isSelf
+                  ? '<span class="text-muted" style="font-size:11.5px;">Protected</span>'
+                  : `<button class="btn btn-danger btn-sm" onclick="quickBlockIp('${LV.escapeHtml(r.ip_address)}')">Block</button>`}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderFlaggedBorrowers(flagged, locked) {
+      const merged = new Map();
+      flagged.forEach((b) => merged.set(b.id, { ...b, is_locked: false }));
+      locked.forEach((b) => {
+        const existing = merged.get(b.id) || b;
+        merged.set(b.id, { ...existing, locked_until: b.locked_until, failed_login_attempts: b.failed_login_attempts, is_locked: true });
+      });
+      const rows = [...merged.values()];
+      const tbody = document.getElementById('flaggedBorrowersBody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:20px;" class="text-muted">No flagged or locked borrower accounts.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map((b) => `
+        <tr>
+          <td><strong>${LV.escapeHtml(b.full_name)}</strong><div class="text-muted" style="font-size:11.5px;">${LV.escapeHtml(b.borrower_code)} • ${LV.escapeHtml(b.email)}</div></td>
+          <td>${LV.escapeHtml(b.id_type || '')}: ${LV.escapeHtml(b.id_number || '—')}</td>
+          <td style="font-size:12px;">Reg: ${LV.escapeHtml(b.registration_ip || '—')}<br/>Last: ${LV.escapeHtml(b.last_login_ip || '—')}</td>
+          <td>${LV.badge(b.status)} ${b.face_match_status ? LV.badge(b.face_match_status) : ''} ${b.is_locked ? '<span class="badge badge-danger">Locked</span>' : ''}</td>
+          <td style="font-size:12px;max-width:220px;">${LV.escapeHtml(b.kyc_risk_reason || (b.is_locked ? `Locked until ${LV.formatDateTime(b.locked_until)}` : (b.face_match_status === 'Mismatch' ? 'Biometric face mismatch' : '—')))}</td>
+          <td>
+            <div class="flex gap-2" style="flex-wrap:wrap;">
+              ${b.is_locked ? `<button class="btn btn-outline btn-sm" onclick="unlockBorrower(${b.id})">Unlock</button>` : ''}
+              ${b.kyc_risk_flag ? `<button class="btn btn-outline btn-sm" onclick="clearBorrowerFlag(${b.id})">Clear Flag</button>` : ''}
+              <button class="btn btn-warning btn-sm" onclick="revokeSessions(${b.id})">Revoke Sessions</button>
+            </div>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function loadSecurityEvents() {
+      const sev = document.getElementById('eventSeverityFilter').value;
+      const search = document.getElementById('eventSearchInput').value.trim();
+      const params = new URLSearchParams({
+        limit: String(SecState.limit),
+        offset: String(SecState.offset),
+        ...(sev ? { severity: sev } : {}),
+        ...(search ? { search } : {}),
+      });
+      const res = await LV.request(`/security/events?${params.toString()}`);
+      const tbody = document.getElementById('securityEventsBody');
+      if (!res.rows.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:24px;" class="text-muted">No security events match this filter.</td></tr>';
+      } else {
+        tbody.innerHTML = res.rows.map((e) => {
+          const det = e.details ? (typeof e.details === 'string' ? e.details : JSON.stringify(e.details)) : '—';
+          return `
+            <tr>
+              <td style="font-size:12px;white-space:nowrap;">${LV.formatDateTime(e.created_at)}</td>
+              <td>${sevBadge(e.severity)}</td>
+              <td><code style="font-size:12px;">${LV.escapeHtml(e.event_type)}</code></td>
+              <td style="font-size:12px;">${LV.escapeHtml(e.actor_role)}${e.actor_id ? ` #${e.actor_id}` : ''}${e.identifier ? `<br/><span class="text-muted">${LV.escapeHtml(e.identifier)}</span>` : ''}</td>
+              <td style="font-size:12px;">${LV.escapeHtml(e.ip_address || '—')}</td>
+              <td style="font-size:11.5px;max-width:260px;word-break:break-word;">${LV.escapeHtml(det)}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+      LV.renderPagination('securityEventsPagination', {
+        total: res.total || 0,
+        limit: SecState.limit,
+        offset: SecState.offset,
+        noun: 'events',
+        onPageChange: (nextOffset) => { SecState.offset = nextOffset; loadSecurityEvents(); },
+        onLimitChange: (nextLimit) => { SecState.limit = nextLimit; SecState.offset = 0; loadSecurityEvents(); },
+      });
+    }
+
+    async function quickBlockIp(ip) {
+      const ok = await LV.confirmDialog({
+        title: `Block IP ${ip}?`,
+        text: 'This IP address will immediately receive HTTP 403 and be prevented from accessing the platform.',
+        confirmText: 'Block IP',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        const res = await LV.request('/security/ips/block', {
+          method: 'POST',
+          body: JSON.stringify({ ip_address: ip, reason: 'Blocked manually from Live IP Monitor' }),
+        });
+        LV.toast(res.message, 'success');
+        loadAllSecurity();
+      } catch (err) {
+        LV.toast(err.message, 'error');
+      }
+    }
+
+    async function unblockIp(ip) {
+      try {
+        const res = await LV.request(`/security/ips/${encodeURIComponent(ip)}`, { method: 'DELETE' });
+        LV.toast(res.message, 'success');
+        loadAllSecurity();
+      } catch (err) {
+        LV.toast(err.message, 'error');
+      }
+    }
+
+    async function unlockBorrower(id) {
+      try {
+        const res = await LV.request(`/security/borrowers/${id}/unlock`, { method: 'POST' });
+        LV.toast(res.message, 'success');
+        loadAllSecurity();
+      } catch (err) {
+        LV.toast(err.message, 'error');
+      }
+    }
+
+    async function clearBorrowerFlag(id) {
+      try {
+        const res = await LV.request(`/security/borrowers/${id}/clear-flag`, { method: 'POST' });
+        LV.toast(res.message, 'success');
+        loadAllSecurity();
+      } catch (err) {
+        LV.toast(err.message, 'error');
+      }
+    }
+
+    async function revokeSessions(id) {
+      const ok = await LV.confirmDialog({
+        title: 'Revoke All Active Sessions?',
+        text: 'This immediately logs the borrower out of all browsers and invalidates existing tokens.',
+        confirmText: 'Force Logout',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        const res = await LV.request(`/security/borrowers/${id}/revoke-sessions`, { method: 'POST' });
+        LV.toast(res.message, 'success');
+        loadAllSecurity();
+      } catch (err) {
+        LV.toast(err.message, 'error');
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      LV.renderShell({
+        role: 'admin',
+        activeKey: 'security',
+        title: 'Security & IP Monitor',
+        subtitle: 'Continuous IP monitoring, firewall blocklist, anti-fraud alerts & session revocation',
+      });
+
+      document.getElementById('refreshSecurityBtn').addEventListener('click', loadAllSecurity);
+      document.getElementById('flaggedOnlyToggle').addEventListener('change', loadAllSecurity);
+      document.getElementById('eventSeverityFilter').addEventListener('change', () => { SecState.offset = 0; loadSecurityEvents(); });
+      document.getElementById('eventSearchInput').addEventListener('input', LV.debounce(() => { SecState.offset = 0; loadSecurityEvents(); }, 300));
+
+      document.getElementById('blockIpForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          const res = await LV.request('/security/ips/block', {
+            method: 'POST',
+            body: JSON.stringify({
+              ip_address: document.getElementById('blockIpInput').value.trim(),
+              reason: document.getElementById('blockIpReason').value.trim(),
+              duration_minutes: document.getElementById('blockIpDuration').value || null,
+            }),
+          });
+          LV.toast(res.message, 'success');
+          e.target.reset();
+          loadAllSecurity();
+        } catch (err) {
+          LV.toast(err.message, 'error');
+        }
+      });
+
+      loadAllSecurity();
+    });
+  </script>
+</body>
+</html>

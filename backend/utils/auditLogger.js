@@ -1,4 +1,5 @@
 const { query } = require('../config/database');
+const { getClientIp } = require('./securityConfig');
 
 async function logAudit({
   actorRole = 'system',
@@ -10,7 +11,7 @@ async function logAudit({
   req = null,
 }, connection = null) {
   try {
-    const ip = req ? (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || null) : null;
+    const ip = getClientIp(req);
     const ua = req ? (req.headers['user-agent'] || '').slice(0, 255) : null;
     const payload = details ? JSON.stringify(details) : null;
     const sql = `

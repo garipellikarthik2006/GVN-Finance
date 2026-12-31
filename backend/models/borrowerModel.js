@@ -1,4 +1,5 @@
 const { query } = require('../config/database');
+const { maskIdNumber, maskAccountNumber } = require('../utils/securityConfig');
 
 async function findById(id) {
   const rows = await query(
@@ -53,6 +54,7 @@ async function findAllWithSummary({ search = '', status = '', sortBy = 'created_
     `SELECT b.id, b.borrower_code, b.full_name, b.dob, b.mobile, b.email,
             b.occupation, b.monthly_income, b.id_type, b.id_number,
             b.face_scan_verified, b.face_match_status, b.face_match_score, b.face_matched_at,
+            b.kyc_risk_flag, b.kyc_risk_reason, b.locked_until, b.last_login_ip, b.registration_ip,
             CASE WHEN b.face_photo_path IS NOT NULL THEN 1 ELSE 0 END AS has_face_photo,
             b.status, b.created_at,
             COUNT(DISTINCT CASE WHEN l.status IN ('Active','Overdue') THEN l.id END) AS active_loans_count,
@@ -73,7 +75,14 @@ async function findAllWithSummary({ search = '', status = '', sortBy = 'created_
     params
   );
 
-  return { rows, total: Number(countRows[0]?.total || 0) };
+  // Mask sensitive government ID numbers in bulk list views to minimize PII exposure
+  const maskedRows = rows.map((r) => ({
+    ...r,
+    id_number: maskIdNumber(r.id_number),
+    bank_account_number: r.bank_account_number ? maskAccountNumber(r.bank_account_number) : undefined,
+  }));
+
+  return { rows: maskedRows, total: Number(countRows[0]?.total || 0) };
 }
 
 module.exports = {

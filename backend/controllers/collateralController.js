@@ -2,12 +2,45 @@ const { query } = require('../config/database');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
 const { logAudit } = require('../utils/auditLogger');
 const { sanitizeString, requireFields, assertNonNegativeNumber } = require('../utils/validator');
+const securityService = require('../services/securityService');
 
 // POST /api/collateral
 const createCollateral = asyncHandler(async (req, res) => {
   requireFields(req.body, ['collateral_type', 'title', 'estimated_value']);
   const borrowerId = req.user.role === 'borrower' ? req.user.id : Number(req.body.borrower_id);
   if (!borrowerId) throw new AppError('Borrower ID is required.', 400);
+
+  const applicationId = req.body.application_id ? Number(req.body.application_id) : null;
+  const loanId = req.body.loan_id ? Number(req.body.loan_id) : null;
+
+  if (applicationId) {
+    const appRows = await query('SELECT id, borrower_id FROM loan_applications WHERE id = ? LIMIT 1', [applicationId]);
+    if (appRows.length === 0 || (req.user.role === 'borrower' && appRows[0].borrower_id !== req.user.id)) {
+      securityService.logSecurityEvent({
+        eventType: 'IDOR_ATTEMPT',
+        severity: 'critical',
+        actorRole: req.user.role,
+        actorId: req.user.id,
+        req,
+        details: { resource: 'loan_application', application_id: applicationId, action: 'create_collateral' },
+      }).catch(() => {});
+      throw new AppError('Access denied: invalid application reference.', 403);
+    }
+  }
+  if (loanId) {
+    const loanRows = await query('SELECT id, borrower_id FROM loans WHERE id = ? LIMIT 1', [loanId]);
+    if (loanRows.length === 0 || (req.user.role === 'borrower' && loanRows[0].borrower_id !== req.user.id)) {
+      securityService.logSecurityEvent({
+        eventType: 'IDOR_ATTEMPT',
+        severity: 'critical',
+        actorRole: req.user.role,
+        actorId: req.user.id,
+        req,
+        details: { resource: 'loan', loan_id: loanId, action: 'create_collateral' },
+      }).catch(() => {});
+      throw new AppError('Access denied: invalid loan reference.', 403);
+    }
+  }
 
   const type = ['gold', 'vehicle', 'property', 'other'].includes(req.body.collateral_type)
     ? req.body.collateral_type

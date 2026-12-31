@@ -6,7 +6,10 @@ const riskService = require('../services/riskService');
 const faceMatchService = require('../services/faceMatchService');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
 const { logAudit } = require('../utils/auditLogger');
-const { sanitizeString, isValidPhone, normalizePhone, assertNonNegativeNumber } = require('../utils/validator');
+const { isPathInsideDir, normalizeIdNumber } = require('../utils/securityConfig');
+const { verifyUploadedFileSignature, PRIVATE_UPLOAD_DIR } = require('../middleware/uploadMiddleware');
+const securityService = require('../services/securityService');
+const { sanitizeString, isValidPhone, normalizePhone, validateIdNumber, assertNonNegativeNumber } = require('../utils/validator');
 
 // GET /api/borrowers (Admin only)
 const listBorrowers = asyncHandler(async (req, res) => {
@@ -107,6 +110,38 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
     ? assertNonNegativeNumber(monthly_income, 'Monthly income')
     : null;
 
+  // Detect post-registration KYC identity swaps (fraud prevention)
+  const effectiveIdType = id_type ? sanitizeString(id_type, 40) : existing.id_type;
+  let normalizedNewId = null;
+  let idChanged = false;
+  if (id_number !== undefined && String(id_number).trim() !== '') {
+    const currentNorm = normalizeIdNumber(existing.id_number);
+    const candidateNorm = normalizeIdNumber(id_number);
+    if (candidateNorm !== currentNorm) {
+      const idCheck = validateIdNumber(effectiveIdType, id_number);
+      if (!idCheck.valid) {
+        throw new AppError(idCheck.message, 400);
+      }
+      normalizedNewId = idCheck.normalized || candidateNorm;
+      const dupRows = await query(
+        "SELECT id FROM borrowers WHERE UPPER(REPLACE(REPLACE(REPLACE(id_number, ' ', ''), '-', ''), '_', '')) = ? AND id != ? LIMIT 1",
+        [normalizedNewId, borrowerId]
+      );
+      if (dupRows.length > 0) {
+        securityService.logSecurityEvent({
+          eventType: 'DUPLICATE_ID_ATTEMPT',
+          severity: 'high',
+          actorRole: req.user.role,
+          actorId: req.user.id,
+          req,
+          details: { target_borrower_id: borrowerId, id_type: effectiveIdType },
+        }).catch(() => {});
+        throw new AppError('Another account is already registered with this government ID number.', 409);
+      }
+      idChanged = true;
+    }
+  }
+
   await query(
     `UPDATE borrowers SET
       full_name = COALESCE(?, full_name),
@@ -124,7 +159,11 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
       bank_account_number = COALESCE(?, bank_account_number),
       bank_ifsc = COALESCE(?, bank_ifsc),
       bank_name = COALESCE(?, bank_name),
-      upi_id = COALESCE(?, upi_id)
+      upi_id = COALESCE(?, upi_id),
+      face_match_status = CASE WHEN ? = 1 THEN 'Not Checked' ELSE face_match_status END,
+      face_match_score = CASE WHEN ? = 1 THEN NULL ELSE face_match_score END,
+      kyc_risk_flag = CASE WHEN ? = 1 AND ? = 'borrower' THEN 1 ELSE kyc_risk_flag END,
+      kyc_risk_reason = CASE WHEN ? = 1 AND ? = 'borrower' THEN 'Borrower changed government ID number after registration — re-verification required.' ELSE kyc_risk_reason END
      WHERE id = ?`,
     [
       full_name ? sanitizeString(full_name, 140) : null,
@@ -134,7 +173,7 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
       occupation ? sanitizeString(occupation, 120) : null,
       incomeVal,
       id_type ? sanitizeString(id_type, 40) : null,
-      id_number ? sanitizeString(id_number, 64) : null,
+      normalizedNewId,
       emergency_contact_name ? sanitizeString(emergency_contact_name, 120) : null,
       emergency_contact_phone ? normalizePhone(emergency_contact_phone) : null,
       emergency_contact_relation ? sanitizeString(emergency_contact_relation, 60) : null,
@@ -143,9 +182,26 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
       bank_ifsc !== undefined ? (sanitizeString(bank_ifsc, 20).toUpperCase() || null) : null,
       bank_name !== undefined ? (sanitizeString(bank_name, 120) || null) : null,
       upi_id !== undefined ? (sanitizeString(upi_id, 120) || null) : null,
+      idChanged ? 1 : 0,
+      idChanged ? 1 : 0,
+      idChanged ? 1 : 0,
+      req.user.role,
+      idChanged ? 1 : 0,
+      req.user.role,
       borrowerId,
     ]
   );
+
+  if (idChanged) {
+    await securityService.logSecurityEvent({
+      eventType: 'KYC_ID_CHANGED',
+      severity: 'high',
+      actorRole: req.user.role,
+      actorId: req.user.id,
+      req,
+      details: { target_borrower_id: borrowerId, new_id_type: effectiveIdType },
+    });
+  }
 
   await logAudit({
     actorRole: req.user.role,
@@ -170,7 +226,23 @@ const updateBorrowerStatus = asyncHandler(async (req, res) => {
   const existing = await borrowerModel.findById(borrowerId);
   if (!existing) throw new AppError('Borrower not found.', 404);
 
-  await query('UPDATE borrowers SET status = ? WHERE id = ?', [status, borrowerId]);
+  await query(
+    `UPDATE borrowers
+     SET status = ?,
+         token_version = CASE WHEN ? = 'blocked' THEN token_version + 1 ELSE token_version END
+     WHERE id = ?`,
+    [status, status, borrowerId]
+  );
+  if (status === 'blocked') {
+    await securityService.logSecurityEvent({
+      eventType: 'BORROWER_BLOCKED',
+      severity: 'high',
+      actorRole: 'admin',
+      actorId: req.user.id,
+      req,
+      details: { borrower_id: borrowerId, sessions_revoked: true },
+    });
+  }
   await logAudit({
     actorRole: 'admin',
     actorId: req.user.id,
@@ -200,9 +272,13 @@ const getFacePhoto = asyncHandler(async (req, res) => {
     throw new AppError('Face scan photo not found.', 404);
   }
   const resolved = path.resolve(rows[0].face_photo_path);
+  if (!isPathInsideDir(resolved, PRIVATE_UPLOAD_DIR)) {
+    throw new AppError('Access denied.', 403);
+  }
   if (!fs.existsSync(resolved)) {
     throw new AppError('Face scan file is missing on server.', 404);
   }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'private, no-cache, must-revalidate');
   return res.sendFile(resolved);
 });
@@ -312,6 +388,22 @@ const uploadBorrowerFacePhoto = asyncHandler(async (req, res) => {
   const borrowerId = Number(req.params.id);
   if (!req.file) {
     throw new AppError('Please capture a live face photo first.', 400);
+  }
+
+  const sigCheck = verifyUploadedFileSignature(req.file.path, req.file.mimetype);
+  if (!sigCheck.valid) {
+    if (fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch { /* ignore */ }
+    }
+    securityService.logSecurityEvent({
+      eventType: 'INVALID_FILE_SIGNATURE',
+      severity: 'high',
+      actorRole: req.user.role,
+      actorId: req.user.id,
+      req,
+      details: { context: 'face_scan', reason: sigCheck.reason, mime: req.file.mimetype },
+    }).catch(() => {});
+    throw new AppError(sigCheck.reason, 400);
   }
 
   const faceCheck = await faceMatchService.verifySelfiePresence(req.file.path, req.file.mimetype);

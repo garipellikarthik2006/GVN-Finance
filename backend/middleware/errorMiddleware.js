@@ -40,6 +40,9 @@ function errorHandler(err, req, res, next) {
 
   if (statusCode >= 500) {
     console.error('Unhandled Server Error:', err);
+    if (process.env.NODE_ENV !== 'development') {
+      message = 'Internal server error. Please try again later.';
+    }
   }
 
   res.status(statusCode).json({

@@ -1,3 +1,4 @@
+const path = require('path');
 const { query, withTransaction } = require('../config/database');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
 const { calculateLoanSchedule } = require('../services/interestService');
@@ -6,6 +7,8 @@ const { generateLoanAgreementPdf } = require('../utils/generateAgreement');
 const { logAudit } = require('../utils/auditLogger');
 const notificationService = require('../services/notificationService');
 const paymentGatewayService = require('../services/paymentGatewayService');
+const securityService = require('../services/securityService');
+const { isPathInsideDir } = require('../utils/securityConfig');
 const { getTodayIST, formatINR, roundMoney, toPaise } = require('../utils/money');
 const { sanitizeString, requireFields, assertPositiveNumber, assertNonNegativeNumber } = require('../utils/validator');
 const loanModel = require('../models/loanModel');
@@ -20,6 +23,9 @@ const createDisbursementOrder = asyncHandler(async (req, res) => {
 
   const [borrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
   if (!borrower) throw new AppError('Borrower not found.', 404);
+  if (borrower.status === 'blocked') {
+    throw new AppError('Cannot disburse funds to a blocked/suspended borrower account.', 403);
+  }
 
   if (applicationId) {
     const existingLoan = await query('SELECT id, loan_code FROM loans WHERE application_id = ? LIMIT 1', [applicationId]);
@@ -121,6 +127,41 @@ const approveLoan = asyncHandler(async (req, res) => {
 
   const [borrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
   if (!borrower) throw new AppError('Borrower not found.', 404);
+  if (borrower.status === 'blocked') {
+    throw new AppError('Cannot approve or disburse funds to a blocked/suspended borrower account.', 403);
+  }
+
+  // Pre-disbursement KYC / Biometric / Fraud Security Gate when activating funds immediately
+  if (activateImmediately) {
+    const secCheck = await securityService.evaluateDisbursementSecurity(borrowerId);
+    if (secCheck.blocked) {
+      const override = Boolean(req.body.security_override);
+      const overrideReason = sanitizeString(req.body.override_reason || '', 500);
+      if (secCheck.hardBlock || !override || overrideReason.length < 10) {
+        await securityService.logSecurityEvent({
+          eventType: 'HIGH_RISK_DISBURSEMENT_BLOCKED',
+          severity: 'high',
+          actorRole: 'admin',
+          actorId: req.user.id,
+          req,
+          details: { borrower_id: borrowerId, application_id: applicationId, issues: secCheck.issues },
+        });
+        throw new AppError(
+          `Security Gate held immediate disbursement: ${secCheck.issues.join(' ')} Verify KYC/biometric match first, or provide an explicit override reason (min 10 characters).`,
+          409,
+          { security_gate: true, security_issues: secCheck.issues }
+        );
+      }
+      await securityService.logSecurityEvent({
+        eventType: 'DISBURSEMENT_OVERRIDE',
+        severity: 'high',
+        actorRole: 'admin',
+        actorId: req.user.id,
+        req,
+        details: { borrower_id: borrowerId, application_id: applicationId, issues: secCheck.issues, override_reason: overrideReason },
+      });
+    }
+  }
 
   // Allow lender to supply/confirm borrower bank details during approval if needed
   const bankHolder = sanitizeString(req.body.bank_account_holder || borrower.bank_account_holder || borrower.full_name, 140);
@@ -408,9 +449,14 @@ const downloadAgreementPdf = asyncHandler(async (req, res) => {
     lender: adminRows[0] || {},
   });
 
+  const resolvedAgreementPath = path.resolve(generated.filePath);
+  if (!isPathInsideDir(resolvedAgreementPath, path.resolve(__dirname, '../uploads'))) {
+    throw new AppError('Access denied.', 403);
+  }
   res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Disposition', `attachment; filename="GVN-Finance-Agreement-${loan.loan_code}.pdf"`);
-  return res.sendFile(generated.filePath);
+  return res.sendFile(resolvedAgreementPath);
 });
 
 // POST /api/loans/:id/activate (Admin activates & disburses loan)
@@ -435,6 +481,36 @@ const activateLoan = asyncHandler(async (req, res) => {
   }
   if (require_agreement && !loanLookup.agreement_accepted) {
     throw new AppError('Borrower must accept the loan agreement before activation.', 400);
+  }
+
+  // Pre-disbursement KYC / Biometric / Fraud Security Gate before releasing loan funds
+  const secCheck = await securityService.evaluateDisbursementSecurity(loanLookup.borrower_id);
+  if (secCheck.blocked) {
+    const override = Boolean(req.body.security_override);
+    const overrideReason = sanitizeString(req.body.override_reason || '', 500);
+    if (secCheck.hardBlock || !override || overrideReason.length < 10) {
+      await securityService.logSecurityEvent({
+        eventType: 'HIGH_RISK_DISBURSEMENT_BLOCKED',
+        severity: 'high',
+        actorRole: 'admin',
+        actorId: req.user.id,
+        req,
+        details: { loan_id: loanId, borrower_id: loanLookup.borrower_id, issues: secCheck.issues },
+      });
+      throw new AppError(
+        `Security Gate held disbursement: ${secCheck.issues.join(' ')} Verify KYC first or confirm with an override reason.`,
+        409,
+        { security_gate: true, security_issues: secCheck.issues }
+      );
+    }
+    await securityService.logSecurityEvent({
+      eventType: 'DISBURSEMENT_OVERRIDE',
+      severity: 'high',
+      actorRole: 'admin',
+      actorId: req.user.id,
+      req,
+      details: { loan_id: loanId, borrower_id: loanLookup.borrower_id, issues: secCheck.issues, override_reason: overrideReason },
+    });
   }
 
   const activeMandateRows = await query(

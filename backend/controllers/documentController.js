@@ -6,6 +6,9 @@ const { analyzeUploadedDocument } = require('../services/verificationService');
 const faceMatchService = require('../services/faceMatchService');
 const { logAudit } = require('../utils/auditLogger');
 const { sanitizeString } = require('../utils/validator');
+const { isPathInsideDir } = require('../utils/securityConfig');
+const { verifyUploadedFileSignature, PRIVATE_UPLOAD_DIR } = require('../middleware/uploadMiddleware');
+const securityService = require('../services/securityService');
 
 const ALLOWED_DOC_TYPES = [
   'identity_proof',
@@ -31,8 +34,64 @@ const uploadDocumentHandler = asyncHandler(async (req, res) => {
   const applicationId = req.body.application_id ? Number(req.body.application_id) : null;
   const loanId = req.body.loan_id ? Number(req.body.loan_id) : null;
 
+  const removeUploadedFile = () => {
+    if (req.file?.path && fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch { /* ignore */ }
+    }
+  };
+
+  // Magic-byte verification prevents spoofed executables/HTML renamed as PDF/JPG
+  const sigCheck = verifyUploadedFileSignature(req.file.path, req.file.mimetype);
+  if (!sigCheck.valid) {
+    removeUploadedFile();
+    securityService.logSecurityEvent({
+      eventType: 'INVALID_FILE_SIGNATURE',
+      severity: 'high',
+      actorRole: req.user.role,
+      actorId: req.user.id,
+      req,
+      details: { filename: req.file.originalname.slice(0, 120), mime: req.file.mimetype, reason: sigCheck.reason },
+    }).catch(() => {});
+    throw new AppError(sigCheck.reason, 400);
+  }
+
+  // Verify ownership of linked application_id / loan_id (prevents cross-borrower IDOR injection)
+  if (applicationId) {
+    const appRows = await query('SELECT id, borrower_id FROM loan_applications WHERE id = ? LIMIT 1', [applicationId]);
+    if (appRows.length === 0 || (req.user.role === 'borrower' && appRows[0].borrower_id !== req.user.id)) {
+      removeUploadedFile();
+      securityService.logSecurityEvent({
+        eventType: 'IDOR_ATTEMPT',
+        severity: 'critical',
+        actorRole: req.user.role,
+        actorId: req.user.id,
+        req,
+        details: { resource: 'loan_application', application_id: applicationId, action: 'upload_document' },
+      }).catch(() => {});
+      throw new AppError('Access denied: invalid application reference.', 403);
+    }
+  }
+  if (loanId) {
+    const loanRows = await query('SELECT id, borrower_id FROM loans WHERE id = ? LIMIT 1', [loanId]);
+    if (loanRows.length === 0 || (req.user.role === 'borrower' && loanRows[0].borrower_id !== req.user.id)) {
+      removeUploadedFile();
+      securityService.logSecurityEvent({
+        eventType: 'IDOR_ATTEMPT',
+        severity: 'critical',
+        actorRole: req.user.role,
+        actorId: req.user.id,
+        req,
+        details: { resource: 'loan', loan_id: loanId, action: 'upload_document' },
+      }).catch(() => {});
+      throw new AppError('Access denied: invalid loan reference.', 403);
+    }
+  }
+
   const [borrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
-  if (!borrower) throw new AppError('Borrower not found.', 404);
+  if (!borrower) {
+    removeUploadedFile();
+    throw new AppError('Borrower not found.', 404);
+  }
 
   const analysis = await analyzeUploadedDocument({
     filePath: req.file.path,
@@ -227,11 +286,24 @@ const getDocumentFile = asyncHandler(async (req, res) => {
   }
 
   const resolved = path.resolve(doc.file_path);
+  if (!isPathInsideDir(resolved, PRIVATE_UPLOAD_DIR)) {
+    securityService.logSecurityEvent({
+      eventType: 'PATH_TRAVERSAL_BLOCKED',
+      severity: 'critical',
+      actorRole: req.user.role,
+      actorId: req.user.id,
+      req,
+      details: { document_id: id },
+    }).catch(() => {});
+    throw new AppError('Access denied.', 403);
+  }
   if (!fs.existsSync(resolved)) {
     throw new AppError('Stored document file not found on server.', 404);
   }
 
   res.setHeader('Content-Type', doc.mime_type);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(doc.original_filename)}"`);
   return res.sendFile(resolved);
 });

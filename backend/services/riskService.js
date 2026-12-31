@@ -180,6 +180,17 @@ async function assessBorrowerRisk(borrowerId) {
     });
   }
 
+  // 5. Account / KYC / IP Security Fraud Signals
+  if (Number(borrower.kyc_risk_flag) === 1) {
+    score += 25;
+    factors.push({
+      indicator: 'KYC / IP Fraud Flag',
+      impact: 'negative',
+      points: '+25',
+      explanation: borrower.kyc_risk_reason || 'Account flagged by automated identity/IP monitoring.',
+    });
+  }
+
   const clampedScore = Math.max(0, Math.min(100, Math.round(score)));
   let riskLevel = 'Low Risk';
   if (clampedScore > 65) riskLevel = 'High Risk';

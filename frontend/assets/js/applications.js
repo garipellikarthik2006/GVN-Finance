@@ -304,15 +304,38 @@ const LVApplications = {
           disbursement_method: form.disbursement_method.value,
           disbursement_reference: form.disbursement_reference.value,
         };
-        const submitApproval = async (paymentProof = {}) => {
+        const submitApproval = async (paymentProof = {}, overridePayload = {}) => {
           try {
             const res = await LV.request('/loans/approve', {
               method: 'POST',
-              body: JSON.stringify({ ...payload, ...paymentProof }),
+              body: JSON.stringify({ ...payload, ...paymentProof, ...overridePayload }),
             });
             LV.toast(res.message, 'success');
             modal.classList.remove('open');
             this.loadAdminApps();
+          } catch (err) {
+            if (err.message && err.message.startsWith('Security Gate held immediate disbursement:') && window.Swal) {
+              const promptRes = await window.Swal.fire({
+                title: 'Pre-Disbursement Security Gate',
+                html: `<div style="text-align:left;font-size:13px;line-height:1.6;">${LV.escapeHtml(err.message)}</div><div style="margin-top:10px;font-size:12px;color:#64748b;">To proceed anyway, enter a documented override reason (min 10 characters). This override is permanently logged in Security Events.</div>`,
+                input: 'textarea',
+                inputPlaceholder: 'Reason for manual security override (e.g. verified Aadhaar & live video call in person)...',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#DC2626',
+                confirmButtonText: 'Override & Disburse',
+                cancelButtonText: 'Hold Disbursement',
+                inputValidator: (v) => (!v || v.trim().length < 10 ? 'Please enter at least 10 characters.' : null),
+              });
+              if (promptRes.isConfirmed && promptRes.value) {
+                return submitApproval(paymentProof, {
+                  security_override: true,
+                  override_reason: promptRes.value.trim(),
+                });
+              }
+              return undefined;
+            }
+            throw err;
           } finally {
             if (submitBtn) submitBtn.disabled = false;
           }

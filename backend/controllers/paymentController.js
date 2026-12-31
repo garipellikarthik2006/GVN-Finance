@@ -7,6 +7,7 @@ const reminderService = require('../services/reminderService');
 const paymentModel = require('../models/paymentModel');
 const { generatePaymentReceipt } = require('../utils/generateReceipt');
 const { requireFields, assertPositiveNumber } = require('../utils/validator');
+const { isPathInsideDir } = require('../utils/securityConfig');
 
 // POST /api/payments/record (Admin only)
 const recordPaymentHandler = asyncHandler(async (req, res) => {
@@ -123,7 +124,11 @@ const downloadReceiptHandler = asyncHandler(async (req, res) => {
     await query('UPDATE transactions SET receipt_path = ? WHERE id = ?', [filePath, tx.id]);
   }
 
+  if (filePath && !isPathInsideDir(filePath, path.resolve(__dirname, '../uploads'))) {
+    throw new AppError('Access denied.', 403);
+  }
   res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Disposition', `attachment; filename="Receipt-${tx.transaction_code}.pdf"`);
   return res.sendFile(filePath);
 });
