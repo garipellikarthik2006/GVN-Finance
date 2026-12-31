@@ -473,18 +473,31 @@ const resendRegistrationOtp = asyncHandler(async (req, res) => {
   const token = sanitizeString(req.body.verification_token, 64);
 
   const rows = await query(
-    "SELECT * FROM registration_verifications WHERE verification_token = ? AND status = 'Pending' LIMIT 1",
+    `SELECT *,
+            TIMESTAMPDIFF(SECOND, last_sent_at, NOW()) AS seconds_since_last
+     FROM registration_verifications
+     WHERE verification_token = ?
+     LIMIT 1`,
     [token]
   );
   if (rows.length === 0) {
-    throw new AppError('Registration verification session not found or already completed.', 404);
+    throw new AppError('Registration verification session not found. Please verify your Aadhaar card again.', 404);
   }
   const session = rows[0];
+  if (session.status === 'Verified') {
+    throw new AppError('This account has already been verified. Please sign in.', 409);
+  }
+  if (session.status === 'Locked') {
+    throw new AppError('Verification session is locked due to too many invalid attempts. Please verify your Aadhaar card again.', 423);
+  }
+  if (session.status !== 'Pending') {
+    throw new AppError('This verification session has expired. Please verify your Aadhaar card again.', 400);
+  }
 
   if (Number(session.resend_count) >= 3) {
     throw new AppError('Maximum OTP resend limit reached (3). Please start a new Aadhaar verification.', 429);
   }
-  const secondsSinceLast = (Date.now() - new Date(session.last_sent_at).getTime()) / 1000;
+  const secondsSinceLast = Math.max(0, Number(session.seconds_since_last || 0));
   if (secondsSinceLast < 45) {
     throw new AppError(`Please wait ${Math.ceil(45 - secondsSinceLast)} second(s) before requesting a new OTP.`, 429);
   }
@@ -536,18 +549,30 @@ const confirmRegistrationOtp = asyncHandler(async (req, res) => {
   }
 
   const rows = await query(
-    "SELECT * FROM registration_verifications WHERE verification_token = ? AND status = 'Pending' LIMIT 1",
+    `SELECT *,
+            (otp_expires_at <= NOW()) AS is_expired
+     FROM registration_verifications
+     WHERE verification_token = ?
+     LIMIT 1`,
     [token]
   );
   if (rows.length === 0) {
-    throw new AppError('Verification session not found or already used. Please verify your Aadhaar card again.', 404);
+    throw new AppError('Verification session not found. Please verify your Aadhaar card again.', 404);
   }
   const session = rows[0];
 
-  if (new Date(session.otp_expires_at).getTime() <= Date.now()) {
-    await query("UPDATE registration_verifications SET status = 'Expired' WHERE id = ?", [session.id]);
-    unlinkSafe(session.aadhaar_file_path);
-    unlinkSafe(session.face_photo_path);
+  if (session.status === 'Verified') {
+    throw new AppError('This account is already verified and created. Please sign in.', 409);
+  }
+  if (session.status === 'Locked') {
+    throw new AppError('Too many invalid OTP attempts. This verification session is locked — please verify Aadhaar again.', 423);
+  }
+  if (session.status !== 'Pending' || Number(session.is_expired) === 1) {
+    if (session.status === 'Pending') {
+      await query("UPDATE registration_verifications SET status = 'Expired' WHERE id = ?", [session.id]);
+      unlinkSafe(session.aadhaar_file_path);
+      unlinkSafe(session.face_photo_path);
+    }
     throw new AppError('OTP has expired. Please restart Aadhaar verification to receive a fresh OTP.', 400);
   }
 
@@ -768,7 +793,12 @@ const loginBorrower = asyncHandler(async (req, res) => {
 
   const normalizedPhone = normalizePhone(req.body.identifier);
   const rows = await query(
-    'SELECT * FROM borrowers WHERE LOWER(email) = ? OR mobile = ? OR REPLACE(mobile, " ", "") = ? LIMIT 1',
+    `SELECT *,
+            (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked,
+            GREATEST(1, CEIL(TIMESTAMPDIFF(SECOND, NOW(), locked_until) / 60)) AS lock_mins_left
+     FROM borrowers
+     WHERE LOWER(email) = ? OR mobile = ? OR REPLACE(mobile, " ", "") = ?
+     LIMIT 1`,
     [identifier, sanitizeString(req.body.identifier, 24), normalizedPhone]
   );
   if (rows.length === 0) {
@@ -781,8 +811,8 @@ const loginBorrower = asyncHandler(async (req, res) => {
     await securityService.recordFailedLogin('borrowers', borrower.id, identifier, req, 'borrower');
     throw new AppError('Your account is suspended. Please contact the lender.', 403);
   }
-  if (borrower.locked_until && new Date(borrower.locked_until).getTime() > Date.now()) {
-    const minsLeft = Math.max(1, Math.ceil((new Date(borrower.locked_until).getTime() - Date.now()) / 60000));
+  if (Number(borrower.is_locked) === 1) {
+    const minsLeft = Math.max(1, Number(borrower.lock_mins_left || 1));
     throw new AppError(`Account temporarily locked due to repeated failed attempts. Try again in ${minsLeft} minute(s).`, 423);
   }
 
@@ -833,15 +863,23 @@ const loginLender = asyncHandler(async (req, res) => {
   const email = sanitizeString(req.body.email, 160).toLowerCase();
   const password = String(req.body.password);
 
-  const rows = await query('SELECT * FROM admins WHERE LOWER(email) = ? LIMIT 1', [email]);
+  const rows = await query(
+    `SELECT *,
+            (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked,
+            GREATEST(1, CEIL(TIMESTAMPDIFF(SECOND, NOW(), locked_until) / 60)) AS lock_mins_left
+     FROM admins
+     WHERE LOWER(email) = ?
+     LIMIT 1`,
+    [email]
+  );
   if (rows.length === 0) {
     await securityService.recordFailedLogin('admins', null, email, req, 'admin');
     throw new AppError('Invalid lender credentials.', 401);
   }
 
   const admin = rows[0];
-  if (admin.locked_until && new Date(admin.locked_until).getTime() > Date.now()) {
-    const minsLeft = Math.max(1, Math.ceil((new Date(admin.locked_until).getTime() - Date.now()) / 60000));
+  if (Number(admin.is_locked) === 1) {
+    const minsLeft = Math.max(1, Number(admin.lock_mins_left || 1));
     throw new AppError(`Lender account temporarily locked due to repeated failed attempts. Try again in ${minsLeft} minute(s).`, 423);
   }
 

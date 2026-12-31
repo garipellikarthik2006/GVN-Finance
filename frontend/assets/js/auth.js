@@ -124,8 +124,21 @@ document.addEventListener('DOMContentLoaded', () => {
   const otpForm = document.getElementById('regOtpForm');
   const reportEl = document.getElementById('aadhaarVerifyReport');
   const passedBannerEl = document.getElementById('otpAadhaarPassedBanner');
-  let activeVerificationToken = null;
+  let activeVerificationToken = sessionStorage.getItem('lv_reg_verify_token') || null;
   let otpCountdownTimer = null;
+
+  function setVerificationSession(token, emailMasked = '', expiresIn = 600) {
+    activeVerificationToken = token || null;
+    if (token) {
+      sessionStorage.setItem('lv_reg_verify_token', token);
+      if (emailMasked) sessionStorage.setItem('lv_reg_verify_email', emailMasked);
+      sessionStorage.setItem('lv_reg_verify_exp', String(Date.now() + Number(expiresIn || 600) * 1000));
+    } else {
+      sessionStorage.removeItem('lv_reg_verify_token');
+      sessionStorage.removeItem('lv_reg_verify_email');
+      sessionStorage.removeItem('lv_reg_verify_exp');
+    }
+  }
 
   function renderVerificationChecks(targetEl, verification) {
     if (!targetEl || !verification) return;
@@ -211,7 +224,7 @@ document.addEventListener('DOMContentLoaded', () => {
         method: 'POST',
         body: formData,
       });
-      activeVerificationToken = data.verification_token;
+      setVerificationSession(data.verification_token, data.email_masked, data.expires_in_seconds || 600);
       regForm.classList.add('hidden');
       otpSection?.classList.remove('hidden');
       renderVerificationChecks(passedBannerEl, data.verification);
@@ -253,6 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
         body: JSON.stringify({ verification_token: activeVerificationToken, otp }),
       });
       clearInterval(otpCountdownTimer);
+      setVerificationSession(null);
       LV.setSession(data.token, data.user);
       LV.toast('Aadhaar & Email OTP verified! Account created.', 'success');
       const intentApply = new URLSearchParams(location.search).get('intent') === 'apply' || Boolean(localStorage.getItem('lv_prefill_loan'));
@@ -287,10 +301,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('regEditDetailsBtn')?.addEventListener('click', () => {
     clearInterval(otpCountdownTimer);
-    activeVerificationToken = null;
+    setVerificationSession(null);
     otpSection?.classList.add('hidden');
     regForm?.classList.remove('hidden');
   });
+
+  // Restore active OTP verification panel if mobile browser reloaded the tab while checking Gmail
+  if (regForm && otpSection && activeVerificationToken) {
+    const savedExp = Number(sessionStorage.getItem('lv_reg_verify_exp') || 0);
+    const secsLeft = Math.floor((savedExp - Date.now()) / 1000);
+    if (secsLeft > 0) {
+      const savedEmail = sessionStorage.getItem('lv_reg_verify_email') || 'your email';
+      regForm.classList.add('hidden');
+      otpSection.classList.remove('hidden');
+      startOtpTimer(secsLeft, `Enter the 6-digit OTP sent to ${savedEmail}.`);
+    } else {
+      setVerificationSession(null);
+    }
+  }
 
   // Password Reset Modal Logic
   const forgotModal = document.getElementById('forgotPasswordModal');

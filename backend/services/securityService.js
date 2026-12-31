@@ -41,7 +41,8 @@ async function refreshBlockedIps(force = false) {
   }
   try {
     const rows = await query(
-      `SELECT ip_address, reason, source, expires_at
+      `SELECT ip_address, reason, source, expires_at,
+              CASE WHEN expires_at IS NULL THEN NULL ELSE TIMESTAMPDIFF(SECOND, NOW(), expires_at) END AS ttl_seconds
        FROM blocked_ips
        WHERE expires_at IS NULL OR expires_at > NOW()`
     );
@@ -50,7 +51,9 @@ async function refreshBlockedIps(force = false) {
       next.set(r.ip_address, {
         reason: r.reason,
         source: r.source,
-        expires_at: r.expires_at,
+        expires_at: r.ttl_seconds !== null && r.ttl_seconds !== undefined
+          ? new Date(now + Math.max(0, Number(r.ttl_seconds)) * 1000)
+          : null,
       });
     }
     blockedCache = next;
@@ -275,19 +278,18 @@ async function blockIp({ ipAddress, reason, blockedBy = null, source = 'manual',
   const safeIp = String(ipAddress || '').trim().slice(0, 45);
   const safeReason = String(reason || 'Blocked by security policy').trim().slice(0, 500);
   const safeSource = ['manual', 'auto_bruteforce', 'auto_threat'].includes(source) ? source : 'manual';
-  const expiresAt = durationMinutes && Number(durationMinutes) > 0
-    ? new Date(Date.now() + Number(durationMinutes) * 60 * 1000)
-    : null;
+  const mins = durationMinutes && Number(durationMinutes) > 0 ? Math.round(Number(durationMinutes)) : null;
+  const expiresAt = mins ? new Date(Date.now() + mins * 60 * 1000) : null;
 
   await query(
     `INSERT INTO blocked_ips (ip_address, reason, blocked_by, source, expires_at)
-     VALUES (?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ${mins ? 'DATE_ADD(NOW(), INTERVAL ? MINUTE)' : 'NULL'})
      ON DUPLICATE KEY UPDATE
        reason = VALUES(reason),
        blocked_by = VALUES(blocked_by),
        source = VALUES(source),
        expires_at = VALUES(expires_at)`,
-    [safeIp, safeReason, blockedBy, safeSource, expiresAt]
+    mins ? [safeIp, safeReason, blockedBy, safeSource, mins] : [safeIp, safeReason, blockedBy, safeSource]
   );
 
   blockedCache.set(safeIp, { reason: safeReason, source: safeSource, expires_at: expiresAt });
@@ -368,12 +370,13 @@ async function recordFailedLogin(table, userId, identifier, req, role) {
     ).catch((err) => logDbWarnOnce('recordFailedLogin', err));
 
     const [updated] = await query(
-      `SELECT failed_login_attempts, locked_until FROM ${table} WHERE id = ? LIMIT 1`,
+      `SELECT failed_login_attempts, (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked
+       FROM ${table} WHERE id = ? LIMIT 1`,
       [userId]
     ).catch(() => []);
 
     const attempts = Number(updated?.failed_login_attempts || 1);
-    const locked = Boolean(updated?.locked_until && new Date(updated.locked_until).getTime() > Date.now());
+    const locked = Number(updated?.is_locked) === 1;
     await logSecurityEvent({
       eventType: locked ? 'BRUTE_FORCE_LOCKOUT' : 'LOGIN_FAILED',
       severity: locked ? 'critical' : (attempts >= 3 ? 'high' : 'medium'),
