@@ -6,8 +6,21 @@ function getRazorpayCredentials() {
   return {
     keyId: String(process.env.RAZORPAY_KEY_ID || '').trim(),
     keySecret: String(process.env.RAZORPAY_KEY_SECRET || '').trim(),
+    webhookSecret: String(process.env.RAZORPAY_WEBHOOK_SECRET || '').trim(),
     accountNumber: String(process.env.RAZORPAY_ACCOUNT_NUMBER || '').trim(),
   };
+}
+
+function getWebhookSecret() {
+  return getRazorpayCredentials().webhookSecret;
+}
+
+function verifyWebhookSignature(rawBody, signatureHeader) {
+  const secret = getWebhookSecret();
+  if (!secret || !signatureHeader || !rawBody) return false;
+  const buf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody), 'utf8');
+  const expected = crypto.createHmac('sha256', secret).update(buf).digest('hex');
+  return verifySignatureTimingSafe(expected, String(signatureHeader).trim());
 }
 
 function getGatewayMode() {
@@ -52,10 +65,12 @@ async function probeRazorpayXStatus() {
 
 function getGatewayStatus() {
   const mode = getGatewayMode();
-  const { keyId, keySecret, accountNumber } = getRazorpayCredentials();
+  const { keyId, keySecret, webhookSecret, accountNumber } = getRazorpayCredentials();
   return {
     mode,
     razorpay_configured: Boolean(keyId && keySecret),
+    webhook_configured: Boolean(webhookSecret),
+    webhook_path: '/api/webhooks/razorpay',
     razorpayx_payout_configured: Boolean(keyId && keySecret && accountNumber),
     razorpayx_payout_available: razorpayXProbeCache.accountNumber === accountNumber ? razorpayXProbeCache.available : null,
     razorpayx_status_message: razorpayXProbeCache.accountNumber === accountNumber ? razorpayXProbeCache.message : null,
@@ -309,6 +324,8 @@ module.exports = {
   getGatewayMode,
   getGatewayStatus,
   getGatewayStatusDetailed,
+  getWebhookSecret,
+  verifyWebhookSignature,
   createOrder,
   verifyCheckoutPayment,
   fetchPaymentDetails,

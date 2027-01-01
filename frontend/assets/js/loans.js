@@ -108,18 +108,35 @@ const LVLoans = {
               <td>${LV.badge(l.status)}</td>
               <td>
                 <div class="flex gap-2" style="flex-wrap:wrap;">
-                  <button class="btn btn-outline btn-sm" onclick="LVLoans.openLoanDetail(${l.id}, '${role}')">Agreement &amp; Schedule</button>
-                  <button class="btn btn-ghost btn-sm" onclick="LVLoans.downloadAgreement(${l.id}, '${LV.escapeHtml(l.loan_code)}')" title="Download PDF Loan Agreement">
+                  <button type="button" class="btn btn-outline btn-sm" data-loan-detail="${l.id}" data-loan-role="${role}">Agreement &amp; Schedule</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-loan-dl="${l.id}" data-loan-code="${LV.escapeHtml(l.loan_code)}" title="Download PDF Loan Agreement">
                     <i data-lucide="file-down" width="14" height="14"></i> Agreement PDF
                   </button>
                   ${role === 'borrower' && ['Active', 'Overdue'].includes(l.status) && (Number(l.principal_outstanding) + Number(l.interest_outstanding)) > 0
-                    ? `<button class="btn btn-primary btn-sm" onclick="LVOnlinePay.openCheckout({ loanId: ${l.id}, amount: ${Number(l.principal_outstanding) + Number(l.interest_outstanding)}, loanCode: '${LV.escapeHtml(l.loan_code)}', onSuccess: () => LVLoans.loadLoans('borrower') })">Pay Online</button>`
+                    ? `<button type="button" class="btn btn-primary btn-sm" data-loan-pay="${l.id}" data-amount="${Number(l.principal_outstanding) + Number(l.interest_outstanding)}" data-loan-code="${LV.escapeHtml(l.loan_code)}">Pay Online</button>`
                     : ''}
                 </div>
               </td>
             </tr>
           `).join('')
         : `<tr><td colspan="${role === 'admin' ? 9 : 8}" style="text-align:center;padding:28px;" class="text-muted">No loans found.</td></tr>`;
+
+      tbody.querySelectorAll('[data-loan-detail]').forEach((btn) => {
+        btn.addEventListener('click', () => this.openLoanDetail(Number(btn.getAttribute('data-loan-detail')), btn.getAttribute('data-loan-role') || role));
+      });
+      tbody.querySelectorAll('[data-loan-dl]').forEach((btn) => {
+        btn.addEventListener('click', () => this.downloadAgreement(Number(btn.getAttribute('data-loan-dl')), btn.getAttribute('data-loan-code') || 'loan'));
+      });
+      tbody.querySelectorAll('[data-loan-pay]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          LVOnlinePay.openCheckout({
+            loanId: Number(btn.getAttribute('data-loan-pay')),
+            amount: Number(btn.getAttribute('data-amount')),
+            loanCode: btn.getAttribute('data-loan-code') || '',
+            onSuccess: () => this.loadLoans('borrower'),
+          });
+        });
+      });
 
       LV.renderPagination('loansPagination', {
         total: this.pagination.total,
@@ -170,11 +187,11 @@ const LVLoans = {
             ${l.agreement_accepted
               ? `<span class="badge badge-success">Agreement Accepted</span>`
               : `<span class="badge badge-warning">Consent Pending</span>`}
-            <button type="button" class="btn btn-outline btn-sm" onclick="LVLoans.downloadAgreement(${l.id}, '${LV.escapeHtml(l.loan_code)}')">
+            <button type="button" class="btn btn-outline btn-sm" data-modal-loan-dl="${l.id}" data-loan-code="${LV.escapeHtml(l.loan_code)}">
               <i data-lucide="file-down" width="14" height="14"></i> Download PDF Agreement
             </button>
             ${role === 'admin' && l.status === 'Pending Activation'
-              ? `<button class="btn btn-success btn-sm" onclick="LVLoans.activateLoan(${l.id})">Activate &amp; Disburse</button>`
+              ? `<button type="button" class="btn btn-success btn-sm" id="modalActivateLoanBtn" data-loan-id="${l.id}">Activate &amp; Disburse</button>`
               : ''}
             ${role === 'admin' && ['Active', 'Overdue'].includes(l.status)
               ? `<a href="/admin/payments.html?loan=${l.id}" class="btn btn-primary btn-sm">Record Payment</a>`
@@ -216,7 +233,7 @@ const LVLoans = {
                 <input type="checkbox" id="agreeTermsCheckbox" />
                 I have read and agree to the GVN Finance Loan Agreement terms above
               </label>
-              <button type="button" id="acceptAgreementBtn" class="btn btn-primary btn-sm" disabled onclick="LVLoans.acceptAgreement(${l.id})">Accept Loan Agreement</button>
+              <button type="button" id="acceptAgreementBtn" class="btn btn-primary btn-sm" disabled data-loan-id="${l.id}">Accept Loan Agreement</button>
             </div>
           ` : ''}
         </div>
@@ -238,7 +255,7 @@ const LVLoans = {
                   <td>${LV.badge(s.status)}</td>
                   ${role === 'borrower'
                     ? `<td>${s.status !== 'Paid' && Number(s.remaining_due) > 0 && ['Active', 'Overdue'].includes(l.status)
-                        ? `<button type="button" class="btn btn-primary btn-sm" onclick="LVOnlinePay.openCheckout({ loanId: ${l.id}, scheduleId: ${s.id}, amount: ${s.remaining_due}, loanCode: '${LV.escapeHtml(l.loan_code)}', onSuccess: async () => { await LVLoans.openLoanDetail(${l.id}, 'borrower'); await LVLoans.loadLoans('borrower'); } })">Pay Online</button>`
+                        ? `<button type="button" class="btn btn-primary btn-sm" data-sch-pay="${s.id}" data-loan-id="${l.id}" data-amount="${s.remaining_due}" data-loan-code="${LV.escapeHtml(l.loan_code)}">Pay Online</button>`
                         : '—'}</td>`
                     : ''}
                 </tr>
@@ -247,6 +264,31 @@ const LVLoans = {
           </table>
         </div>
       `;
+
+      body.querySelector('[data-modal-loan-dl]')?.addEventListener('click', (e) => {
+        this.downloadAgreement(Number(e.currentTarget.getAttribute('data-modal-loan-dl')), e.currentTarget.getAttribute('data-loan-code') || 'loan');
+      });
+      body.querySelector('#modalActivateLoanBtn')?.addEventListener('click', (e) => {
+        this.activateLoan(Number(e.currentTarget.getAttribute('data-loan-id')));
+      });
+      body.querySelector('#acceptAgreementBtn')?.addEventListener('click', (e) => {
+        this.acceptAgreement(Number(e.currentTarget.getAttribute('data-loan-id')));
+      });
+      body.querySelectorAll('[data-sch-pay]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const loanId = Number(btn.getAttribute('data-loan-id'));
+          LVOnlinePay.openCheckout({
+            loanId,
+            scheduleId: Number(btn.getAttribute('data-sch-pay')),
+            amount: Number(btn.getAttribute('data-amount')),
+            loanCode: btn.getAttribute('data-loan-code') || '',
+            onSuccess: async () => {
+              await this.openLoanDetail(loanId, 'borrower');
+              await this.loadLoans('borrower');
+            },
+          });
+        });
+      });
 
       const agreeChk = document.getElementById('agreeTermsCheckbox');
       const acceptBtn = document.getElementById('acceptAgreementBtn');

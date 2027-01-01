@@ -36,11 +36,16 @@ router.post('/register/resend-otp', authLimiter, authController.resendRegistrati
 router.post('/register/confirm-otp', authLimiter, authController.confirmRegistrationOtp);
 router.post('/login/borrower', authLimiter, authController.loginBorrower);
 router.post('/login/lender', authLimiter, authController.loginLender);
+router.post('/login/lender/verify-2fa', authLimiter, authController.verifyLender2FA);
 router.post('/forgot-password', authLimiter, authController.requestPasswordReset);
 router.post('/reset-password', authLimiter, authController.resetPassword);
 
 router.get('/me', protect, authController.getCurrentUser);
 router.post('/logout', protect, authController.logoutHandler);
+router.get('/2fa/status', protect, requireRole('admin'), authController.getTwoFactorStatus);
+router.post('/2fa/setup', protect, requireRole('admin'), authController.setupTwoFactor);
+router.post('/2fa/enable', protect, requireRole('admin'), authController.enableTwoFactor);
+router.post('/2fa/disable', protect, requireRole('admin'), authController.disableTwoFactor);
 router.put('/settings', protect, requireRole('admin'), authController.updateLenderSettings);
 router.get('/email-status', protect, requireRole('admin'), authController.getEmailStatusHandler);
 router.post('/test-email', protect, requireRole('admin'), authController.sendTestEmailHandler);

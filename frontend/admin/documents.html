@@ -121,10 +121,13 @@
               <td style="text-transform:capitalize;">${LV.escapeHtml(d.document_type.replace(/_/g, ' '))}</td>
               <td><div class="flex gap-2" style="flex-wrap:wrap;">${flags.join('')}</div></td>
               <td>${LV.badge(d.verification_status)}</td>
-              <td><button class="btn btn-primary btn-sm" onclick="openDocReview(${d.id})">Inspect &amp; Verify</button></td>
+              <td><button type="button" class="btn btn-primary btn-sm" data-doc-review="${d.id}">Inspect &amp; Verify</button></td>
             </tr>
           `;
         }).join('') : '<tr><td colspan="6" style="text-align:center;padding:28px;" class="text-muted">No documents found.</td></tr>';
+        tbody.querySelectorAll('[data-doc-review]').forEach((btn) => {
+          btn.addEventListener('click', () => openDocReview(Number(btn.getAttribute('data-doc-review'))));
+        });
 
         LV.renderPagination('documentsPagination', {
           total: docPagination.total,
@@ -144,7 +147,7 @@
       const missing = Array.isArray(d.missing_fields) ? d.missing_fields : JSON.parse(d.missing_fields || '[]');
       const extracted = typeof d.extracted_data === 'object' && d.extracted_data ? d.extracted_data : JSON.parse(d.extracted_data || '{}');
       const matched = Array.isArray(extracted.matched_fields) ? extracted.matched_fields : [];
-      const fileUrl = `/api/documents/${d.id}/file?token=${encodeURIComponent(LV.getToken())}`;
+      const fileUrl = `/api/documents/${d.id}/file`;
 
       const previewHtml = d.mime_type.startsWith('image/')
         ? `<img src="${fileUrl}" alt="Document Preview" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid var(--border);" />`

@@ -131,6 +131,56 @@
           </div>
         </section>
 
+        <!-- Defaulter & Fraud Hash Blacklist (Zero raw PII stored) -->
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Defaulter &amp; Fraud Hash Blacklist</div>
+              <div class="card-subtitle">Blocks repeat scammers using irreversible HMAC-SHA256 hashes — zero raw Aadhaar, email, phone, or bank data stored</div>
+            </div>
+          </div>
+          <div class="card-body">
+            <form id="blacklistAddForm" class="form-grid-3" style="align-items:end;">
+              <div class="form-group">
+                <label class="form-label">Identifier Type</label>
+                <select id="blTypeInput" class="form-select">
+                  <option value="aadhaar">Aadhaar Number</option>
+                  <option value="pan">PAN Number</option>
+                  <option value="email">Email Address</option>
+                  <option value="mobile">Mobile Number</option>
+                  <option value="bank_account">Bank Account</option>
+                  <option value="upi_id">UPI ID</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Identifier Value (hashed on server)</label>
+                <input type="text" id="blValueInput" class="form-control" placeholder="Enter value to hash &amp; block" required />
+              </div>
+              <div class="flex gap-2">
+                <input type="text" id="blReasonInput" class="form-control" placeholder="Reason (e.g., Loan default)" required />
+                <button type="submit" class="btn btn-danger btn-sm" style="white-space:nowrap;">Blacklist Hash</button>
+              </div>
+            </form>
+            <div class="table-responsive mt-4">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Type</th>
+                    <th>Masked Preview</th>
+                    <th>Reason</th>
+                    <th>Source</th>
+                    <th>Added</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="blacklistBody">
+                  <tr><td colspan="6" style="text-align:center;padding:18px;" class="text-muted">No blacklisted hashes yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <!-- Flagged / Locked Borrowers -->
         <section class="card mb-4">
           <div class="card-header">
@@ -220,9 +270,34 @@
         renderBlockedIps(ips.blocked_ips || []);
         renderIpActivity(ips.rows || []);
         renderFlaggedBorrowers(ov.flagged_borrowers || [], ov.locked_borrowers || []);
-        await loadSecurityEvents();
+        await Promise.all([loadBlacklist(), loadSecurityEvents()]);
       } catch (err) {
         LV.toast(err.message, 'error');
+      }
+    }
+
+    async function loadBlacklist() {
+      const tbody = document.getElementById('blacklistBody');
+      if (!tbody) return;
+      try {
+        const res = await LV.request('/security/blacklist');
+        const rows = res.rows || [];
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:18px;" class="text-muted">No blacklisted identifier hashes yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map((r) => `
+          <tr>
+            <td><span class="badge badge-danger">${LV.escapeHtml(String(r.identifier_type).toUpperCase())}</span></td>
+            <td class="font-mono">${LV.escapeHtml(r.masked_preview)}</td>
+            <td>${LV.escapeHtml(r.reason)}</td>
+            <td>${LV.escapeHtml(r.source_borrower_code || 'Manual')}</td>
+            <td style="font-size:12px;">${LV.formatDateTime(r.created_at)}</td>
+            <td><button type="button" class="btn btn-outline btn-sm" data-sec-action="remove-blacklist" data-id="${r.id}">Remove</button></td>
+          </tr>
+        `).join('');
+      } catch {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:18px;" class="text-muted">Unable to load blacklist.</td></tr>';
       }
     }
 
@@ -247,7 +322,7 @@
           <td><span class="badge ${r.source === 'manual' ? 'badge-warning' : 'badge-danger'}">${LV.escapeHtml(r.source)}</span></td>
           <td>${LV.escapeHtml(r.reason)}</td>
           <td>${r.expires_at ? LV.formatDateTime(r.expires_at) : 'Permanent'}</td>
-          <td><button class="btn btn-outline btn-sm" onclick="unblockIp('${LV.escapeHtml(r.ip_address)}')">Unblock</button></td>
+          <td><button type="button" class="btn btn-outline btn-sm" data-sec-action="unblock-ip" data-ip="${LV.escapeHtml(r.ip_address)}">Unblock</button></td>
         </tr>
       `).join('');
     }
@@ -272,10 +347,10 @@
             <td style="font-size:12px;">${LV.formatDateTime(r.last_seen_at)}</td>
             <td>
               ${r.is_blocked
-                ? `<button class="btn btn-outline btn-sm" onclick="unblockIp('${LV.escapeHtml(r.ip_address)}')">Unblock</button>`
+                ? `<button type="button" class="btn btn-outline btn-sm" data-sec-action="unblock-ip" data-ip="${LV.escapeHtml(r.ip_address)}">Unblock</button>`
                 : isSelf
                   ? '<span class="text-muted" style="font-size:11.5px;">Protected</span>'
-                  : `<button class="btn btn-danger btn-sm" onclick="quickBlockIp('${LV.escapeHtml(r.ip_address)}')">Block</button>`}
+                  : `<button type="button" class="btn btn-danger btn-sm" data-sec-action="block-ip" data-ip="${LV.escapeHtml(r.ip_address)}">Block</button>`}
             </td>
           </tr>
         `;
@@ -304,10 +379,10 @@
           <td style="font-size:12px;max-width:220px;">${LV.escapeHtml(b.kyc_risk_reason || (b.is_locked ? `Locked until ${LV.formatDateTime(b.locked_until)}` : (b.face_match_status === 'Mismatch' ? 'Biometric face mismatch' : '—')))}</td>
           <td>
             <div class="flex gap-2" style="flex-wrap:wrap;">
-              ${b.is_locked ? `<button class="btn btn-outline btn-sm" onclick="unlockBorrower(${b.id})">Unlock</button>` : ''}
-              ${b.kyc_risk_flag ? `<button class="btn btn-outline btn-sm" onclick="clearBorrowerFlag(${b.id})">Clear Flag</button>` : ''}
-              <button class="btn btn-warning btn-sm" onclick="revokeSessions(${b.id})">Revoke Sessions</button>
-              <button class="btn btn-danger btn-sm" onclick="removeFakeBorrower(${b.id})">Remove</button>
+              ${b.is_locked ? `<button type="button" class="btn btn-outline btn-sm" data-sec-action="unlock-borrower" data-id="${b.id}">Unlock</button>` : ''}
+              ${b.kyc_risk_flag ? `<button type="button" class="btn btn-outline btn-sm" data-sec-action="clear-flag" data-id="${b.id}">Clear Flag</button>` : ''}
+              <button type="button" class="btn btn-warning btn-sm" data-sec-action="revoke-sessions" data-id="${b.id}">Revoke Sessions</button>
+              <button type="button" class="btn btn-danger btn-sm" data-sec-action="remove-borrower" data-id="${b.id}">Remove</button>
             </div>
           </td>
         </tr>
@@ -422,6 +497,7 @@
     async function removeFakeBorrower(id) {
       let reason = 'Fake / fraudulent account removed from Security Center';
       let blockIp = true;
+      let addToBlacklist = true;
       if (window.Swal) {
         const res = await window.Swal.fire({
           title: 'Remove Fake Account?',
@@ -430,6 +506,10 @@
               <p style="margin:0 0 8px;">Permanently delete this flagged account and its pending applications/KYC files (blocked if loans/transactions exist).</p>
               <label style="display:block;font-weight:600;margin-bottom:4px;">Removal reason</label>
               <input id="secRemoveReason" class="swal2-input" style="margin:0 0 10px;width:100%;font-size:13px;" value="Fake / fraudulent identity" />
+              <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;cursor:pointer;margin-bottom:6px;">
+                <input type="checkbox" id="secAddBlacklist" checked />
+                <span>Also add Aadhaar/email/mobile/bank hash to defaulter blacklist</span>
+              </label>
               <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;cursor:pointer;">
                 <input type="checkbox" id="secBlockIp" checked />
                 <span>Also block non-local registration/login IP</span>
@@ -446,22 +526,44 @@
               window.Swal.showValidationMessage('Please enter at least 5 characters.');
               return false;
             }
-            return { reason: val, block_ip: Boolean(document.getElementById('secBlockIp')?.checked) };
+            return {
+              reason: val,
+              block_ip: Boolean(document.getElementById('secBlockIp')?.checked),
+              add_to_blacklist: Boolean(document.getElementById('secAddBlacklist')?.checked),
+            };
           },
         });
         if (!res.isConfirmed || !res.value) return;
         reason = res.value.reason;
         blockIp = res.value.block_ip;
+        addToBlacklist = res.value.add_to_blacklist;
       } else if (!window.confirm('Permanently remove this fake borrower account?')) {
         return;
       }
       try {
         const res = await LV.request(`/borrowers/${id}`, {
           method: 'DELETE',
-          body: JSON.stringify({ reason, block_ip: blockIp }),
+          body: JSON.stringify({ reason, block_ip: blockIp, add_to_blacklist: addToBlacklist }),
         });
         LV.toast(res.message, 'success');
         loadAllSecurity();
+      } catch (err) {
+        LV.toast(err.message, 'error');
+      }
+    }
+
+    async function removeBlacklistEntry(id) {
+      const ok = await LV.confirmDialog({
+        title: 'Remove Blacklist Hash?',
+        text: 'This identifier will be allowed to register again.',
+        confirmText: 'Remove',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        const res = await LV.request(`/security/blacklist/${id}`, { method: 'DELETE' });
+        LV.toast(res.message, 'success');
+        loadBlacklist();
       } catch (err) {
         LV.toast(err.message, 'error');
       }
@@ -473,6 +575,41 @@
         activeKey: 'security',
         title: 'Security & IP Monitor',
         subtitle: 'Continuous IP monitoring, firewall blocklist, anti-fraud alerts & session revocation',
+      });
+
+      // Strict CSP delegated click handler (replaces inline onclick attributes)
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-sec-action]');
+        if (!btn) return;
+        const action = btn.getAttribute('data-sec-action');
+        const ip = btn.getAttribute('data-ip');
+        const id = Number(btn.getAttribute('data-id'));
+        if (action === 'unblock-ip' && ip) unblockIp(ip);
+        else if (action === 'block-ip' && ip) quickBlockIp(ip);
+        else if (action === 'unlock-borrower' && id) unlockBorrower(id);
+        else if (action === 'clear-flag' && id) clearBorrowerFlag(id);
+        else if (action === 'revoke-sessions' && id) revokeSessions(id);
+        else if (action === 'remove-borrower' && id) removeFakeBorrower(id);
+        else if (action === 'remove-blacklist' && id) removeBlacklistEntry(id);
+      });
+
+      document.getElementById('blacklistAddForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          const res = await LV.request('/security/blacklist', {
+            method: 'POST',
+            body: JSON.stringify({
+              identifier_type: document.getElementById('blTypeInput').value,
+              value: document.getElementById('blValueInput').value.trim(),
+              reason: document.getElementById('blReasonInput').value.trim(),
+            }),
+          });
+          LV.toast(res.message, 'success');
+          e.target.reset();
+          loadBlacklist();
+        } catch (err) {
+          LV.toast(err.message, 'error');
+        }
       });
 
       document.getElementById('refreshSecurityBtn').addEventListener('click', loadAllSecurity);

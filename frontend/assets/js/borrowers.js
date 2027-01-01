@@ -98,7 +98,7 @@ const LVBorrowers = {
 
     body.innerHTML = sorted.map((b) => {
       const faceThumb = b.has_face_photo
-        ? `<img src="/api/borrowers/${b.id}/face-photo?token=${encodeURIComponent(LV.getToken())}" alt="" style="width:36px;height:36px;border-radius:50%;object-fit:cover;border:1.5px solid var(--success);flex-shrink:0;" />`
+        ? `<img src="/api/borrowers/${b.id}/face-photo" alt="" style="width:36px;height:36px;border-radius:50%;object-fit:cover;border:1.5px solid var(--success);flex-shrink:0;" />`
         : `<div class="user-avatar" style="width:36px;height:36px;font-size:12px;">${LV.escapeHtml((b.full_name || 'B').slice(0, 2).toUpperCase())}</div>`;
       return `
       <tr>
@@ -121,14 +121,20 @@ const LVBorrowers = {
         <td>${LV.badge(b.status)}</td>
         <td>
           <div class="flex gap-2">
-            <button class="btn btn-outline btn-sm" onclick="LVBorrowers.openProfile(${b.id})">View Profile</button>
+            <button type="button" class="btn btn-outline btn-sm" data-brw-profile="${b.id}">View Profile</button>
             <a href="${LV.formatTelHref(b.mobile)}" class="btn btn-ghost btn-sm" title="Call"><i data-lucide="phone" width="14" height="14"></i></a>
-            <button class="btn btn-danger btn-sm" title="Remove fake account" onclick="LVBorrowers.confirmRemove(${b.id})"><i data-lucide="trash-2" width="14" height="14"></i></button>
+            <button type="button" class="btn btn-danger btn-sm" title="Remove fake account" data-brw-remove="${b.id}"><i data-lucide="trash-2" width="14" height="14"></i></button>
           </div>
         </td>
       </tr>
     `;
     }).join('');
+    body.querySelectorAll('[data-brw-profile]').forEach((btn) => {
+      btn.addEventListener('click', () => this.openProfile(Number(btn.getAttribute('data-brw-profile'))));
+    });
+    body.querySelectorAll('[data-brw-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => this.confirmRemove(Number(btn.getAttribute('data-brw-remove'))));
+    });
 
     if (window.lucide) window.lucide.createIcons();
   },
@@ -147,7 +153,7 @@ const LVBorrowers = {
       const s = data.summary;
 
       const faceUrl = p.has_face_photo
-        ? `/api/borrowers/${p.id}/face-photo?token=${encodeURIComponent(LV.getToken())}`
+        ? `/api/borrowers/${p.id}/face-photo`
         : null;
       const faceMatchDetails = typeof p.face_match_details === 'object' && p.face_match_details
         ? p.face_match_details
@@ -167,12 +173,12 @@ const LVBorrowers = {
           </div>
           <div class="flex gap-2 items-center" style="flex-wrap:wrap;">
             ${risk ? LV.badge(risk.risk_level) : ''}
-            <select class="form-select" style="width:auto;" onchange="LVBorrowers.changeStatus(${p.id}, this.value)">
+            <select class="form-select" style="width:auto;" id="brwProfileStatusSel" data-brw-id="${p.id}">
               <option value="active" ${p.status === 'active' ? 'selected' : ''}>Active</option>
               <option value="inactive" ${p.status === 'inactive' ? 'selected' : ''}>Inactive</option>
               <option value="blocked" ${p.status === 'blocked' ? 'selected' : ''}>Blocked</option>
             </select>
-            <button type="button" class="btn btn-danger btn-sm" onclick="LVBorrowers.confirmRemove(${p.id}, { closeProfile: true })">
+            <button type="button" class="btn btn-danger btn-sm" id="brwProfileRemoveBtn" data-brw-id="${p.id}">
               Remove Fake Account
             </button>
           </div>
@@ -191,7 +197,7 @@ const LVBorrowers = {
                 ${LV.escapeHtml(faceMatchDetails?.reason || 'Click "Run Biometric ID Match" to compare the borrower selfie against their uploaded Aadhaar/PAN/ID card photo.')}
               </div>
             </div>
-            ${p.has_face_photo ? `<button type="button" id="brwRunFaceMatchBtn" class="btn btn-primary btn-sm" onclick="LVBorrowers.runFaceMatch(${p.id})">Run Biometric ID Match</button>` : ''}
+            ${p.has_face_photo ? `<button type="button" id="brwRunFaceMatchBtn" class="btn btn-primary btn-sm" data-brw-id="${p.id}">Run Biometric ID Match</button>` : ''}
           </div>
         </div>
 
@@ -242,6 +248,15 @@ const LVBorrowers = {
           ${data.collaterals.map((c) => `${LV.escapeHtml(c.title)} (${c.inspection_status})`).join(' • ') || 'No collateral recorded.'}
         </p>
       `;
+      content.querySelector('#brwProfileStatusSel')?.addEventListener('change', (e) => {
+        this.changeStatus(Number(e.currentTarget.getAttribute('data-brw-id')), e.currentTarget.value);
+      });
+      content.querySelector('#brwProfileRemoveBtn')?.addEventListener('click', (e) => {
+        this.confirmRemove(Number(e.currentTarget.getAttribute('data-brw-id')), { closeProfile: true });
+      });
+      content.querySelector('#brwRunFaceMatchBtn')?.addEventListener('click', (e) => {
+        this.runFaceMatch(Number(e.currentTarget.getAttribute('data-brw-id')));
+      });
     } catch (err) {
       content.innerHTML = `<div class="text-danger">${LV.escapeHtml(err.message)}</div>`;
     }
@@ -287,6 +302,7 @@ const LVBorrowers = {
 
     let reason = 'Fake / fraudulent borrower account';
     let blockIp = false;
+    let addToBlacklist = true;
 
     if (window.Swal) {
       const res = await window.Swal.fire({
@@ -297,6 +313,7 @@ const LVBorrowers = {
             <p class="text-muted" style="font-size:12px;margin:0 0 12px;">Accounts with existing loans or financial transactions cannot be deleted — set them to <strong>Blocked</strong> instead to protect accounting records.</p>
             <label style="display:block;font-weight:600;margin-bottom:4px;">Reason for removal (min 5 chars)</label>
             <input id="swalRemoveReason" class="swal2-input" style="margin:0 0 10px;width:100%;font-size:13px;" value="Fake / fraudulent identity" placeholder="e.g., Fake Aadhaar / impostor account" />
+            <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;cursor:pointer;margin-top:6px;"><input type="checkbox" id="swalAddBlacklist" checked /> <span>Also add Aadhaar/email/mobile/bank hash to defaulter blacklist</span></label>
             ${canBlockIp ? `<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;cursor:pointer;margin-top:6px;"><input type="checkbox" id="swalBlockIp" checked /> <span>Also block IP <strong>${LV.escapeHtml(candidateIp)}</strong> from re-registering</span></label>` : ''}
           </div>
         `,
@@ -314,12 +331,14 @@ const LVBorrowers = {
           return {
             reason: val,
             block_ip: Boolean(document.getElementById('swalBlockIp')?.checked),
+            add_to_blacklist: Boolean(document.getElementById('swalAddBlacklist')?.checked),
           };
         },
       });
       if (!res.isConfirmed || !res.value) return;
       reason = res.value.reason;
       blockIp = res.value.block_ip;
+      addToBlacklist = res.value.add_to_blacklist;
     } else {
       const ok = window.confirm(`Permanently remove ${b.full_name} (${b.borrower_code}) as a fake account?`);
       if (!ok) return;
@@ -328,7 +347,7 @@ const LVBorrowers = {
     try {
       const res = await LV.request(`/borrowers/${id}`, {
         method: 'DELETE',
-        body: JSON.stringify({ reason, block_ip: blockIp }),
+        body: JSON.stringify({ reason, block_ip: blockIp, add_to_blacklist: addToBlacklist }),
       });
       LV.toast(res.message, 'success');
       if (closeProfile) {

@@ -3,12 +3,26 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const jwt = require('jsonwebtoken');
+const qrcode = require('qrcode');
 const { query, withTransaction } = require('../config/database');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
+const { setSessionCookie, clearSessionCookie } = require('../middleware/authMiddleware');
 const { generateBorrowerCode } = require('../utils/generateLoanId');
 const { logAudit } = require('../utils/auditLogger');
 const { getJwtSecret, getClientIp, isLoopbackIp, normalizeIdNumber } = require('../utils/securityConfig');
 const { verifyAadhaarProfileMatch } = require('../utils/aadhaarVerifier');
+const {
+  encryptField,
+  decryptFieldSafe,
+  decryptBorrowerRow,
+  blindIndex,
+  generateTotpSecret,
+  verifyTotpCode,
+  buildOtpAuthUri,
+  generateRecoveryCodes,
+  consumeRecoveryCode,
+} = require('../utils/cryptoVault');
+const { checkRegistrationBlacklist } = require('../services/blacklistService');
 const securityService = require('../services/securityService');
 const verificationService = require('../services/verificationService');
 const { runHeavyJob } = require('../services/heavyJobRunner');
@@ -170,7 +184,33 @@ const verifyAadhaarAndSendOtp = asyncHandler(async (req, res) => {
       }
     }
 
-    // Check duplicate email / mobile / Aadhaar ID number
+    // Check hashed defaulter/fraud blacklist (never stores raw PII)
+    const blacklistCheck = await checkRegistrationBlacklist({
+      idNumber: normalizedId,
+      email,
+      mobile,
+    });
+    if (blacklistCheck.blacklisted) {
+      cleanupFiles();
+      securityService.logSecurityEvent({
+        eventType: 'BLACKLISTED_USER_ATTEMPT',
+        severity: 'critical',
+        actorRole: 'anonymous',
+        identifier: email,
+        req,
+        details: {
+          matched_type: blacklistCheck.match.identifier_type,
+          masked_preview: blacklistCheck.match.masked_preview,
+          reason: blacklistCheck.match.reason,
+        },
+      }).catch(() => {});
+      throw new AppError(
+        'Registration blocked: one or more submitted identifiers match a restricted fraud/defaulter record.',
+        403
+      );
+    }
+
+    // Check duplicate email / mobile / Aadhaar ID number (using HMAC blind index + legacy plaintext fallback)
     const existing = await query(
       'SELECT id FROM borrowers WHERE email = ? OR mobile = ? LIMIT 1',
       [email, mobile]
@@ -179,9 +219,10 @@ const verifyAadhaarAndSendOtp = asyncHandler(async (req, res) => {
       cleanupFiles();
       throw new AppError('A borrower account with this email or mobile number already exists.', 409);
     }
+    const idHash = blindIndex(normalizedId, 'id_number');
     const dupIdRows = await query(
-      "SELECT id, borrower_code FROM borrowers WHERE UPPER(REPLACE(REPLACE(REPLACE(id_number, ' ', ''), '-', ''), '_', '')) = ? LIMIT 1",
-      [normalizedId]
+      "SELECT id, borrower_code FROM borrowers WHERE id_number_hash = ? OR UPPER(REPLACE(REPLACE(REPLACE(id_number, ' ', ''), '-', ''), '_', '')) = ? LIMIT 1",
+      [idHash, normalizedId]
     );
     if (dupIdRows.length > 0) {
       cleanupFiles();
@@ -619,11 +660,32 @@ const confirmRegistrationOtp = asyncHandler(async (req, res) => {
     ? JSON.parse(session.verification_report)
     : session.verification_report;
 
+  const blacklistCheck = await checkRegistrationBlacklist({
+    idNumber: session.id_number_norm,
+    email: session.email,
+    mobile: session.mobile,
+  });
+  if (blacklistCheck.blacklisted) {
+    await query("UPDATE registration_verifications SET status = 'Expired' WHERE id = ?", [session.id]);
+    unlinkSafe(session.aadhaar_file_path);
+    unlinkSafe(session.face_photo_path);
+    securityService.logSecurityEvent({
+      eventType: 'BLACKLISTED_USER_ATTEMPT',
+      severity: 'critical',
+      actorRole: 'anonymous',
+      identifier: session.email,
+      req,
+      details: { matched_type: blacklistCheck.match.identifier_type, stage: 'confirm_otp' },
+    }).catch(() => {});
+    throw new AppError('Registration blocked: submitted identifier matches a restricted fraud/defaulter record.', 403);
+  }
+
+  const idHash = blindIndex(normalizeIdNumber(session.id_number_norm), 'id_number');
   const existing = await query(
     `SELECT id FROM borrowers
-     WHERE email = ? OR mobile = ? OR UPPER(REPLACE(REPLACE(REPLACE(id_number, ' ', ''), '-', ''), '_', '')) = ?
+     WHERE email = ? OR mobile = ? OR id_number_hash = ? OR UPPER(REPLACE(REPLACE(REPLACE(id_number, ' ', ''), '-', ''), '_', '')) = ?
      LIMIT 1`,
-    [session.email, session.mobile, session.id_number_norm]
+    [session.email, session.mobile, idHash, session.id_number_norm]
   );
   if (existing.length > 0) {
     await query("UPDATE registration_verifications SET status = 'Expired' WHERE id = ?", [session.id]);
@@ -645,13 +707,13 @@ const confirmRegistrationOtp = asyncHandler(async (req, res) => {
     const [result] = await conn.execute(
       `INSERT INTO borrowers (
         borrower_code, full_name, dob, mobile, email, password_hash,
-        residential_address, occupation, monthly_income, id_type, id_number,
+        residential_address, occupation, monthly_income, id_type, id_number, id_number_hash,
         emergency_contact_name, emergency_contact_phone, emergency_contact_relation,
         face_photo_path, face_scan_verified, face_scanned_at,
         face_match_status, face_match_score, face_match_details, face_matched_at,
         registration_ip, last_login_ip, kyc_risk_flag, kyc_risk_reason,
         email_verified, aadhaar_verified, aadhaar_verified_at, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'aadhaar', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, NOW(), 'active')`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'aadhaar', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, NOW(), 'active')`,
       [
         borrowerCode,
         profile.full_name,
@@ -662,9 +724,10 @@ const confirmRegistrationOtp = asyncHandler(async (req, res) => {
         profile.residential_address,
         profile.occupation,
         profile.monthly_income,
-        profile.id_number,
+        encryptField(profile.id_number),
+        idHash,
         profile.emergency_contact_name,
-        profile.emergency_contact_phone,
+        encryptField(profile.emergency_contact_phone),
         profile.emergency_contact_relation,
         facePhotoPath,
         facePhotoPath ? 1 : 0,
@@ -755,6 +818,7 @@ const confirmRegistrationOtp = asyncHandler(async (req, res) => {
   });
 
   const jwtToken = signToken({ id: created, role: 'borrower', email: profile.email, tv: 0 });
+  setSessionCookie(res, jwtToken, req);
   securityService.recordIpHit(req, { authSuccess: true, actorRole: 'borrower', actorId: created, accountKey: profile.email });
 
   const notificationService = require('../services/notificationService');
@@ -841,6 +905,7 @@ const loginBorrower = asyncHandler(async (req, res) => {
     email: borrower.email,
     tv: Number(borrower.token_version || 0),
   });
+  setSessionCookie(res, token, req);
 
   res.json({
     success: true,
@@ -857,7 +922,7 @@ const loginBorrower = asyncHandler(async (req, res) => {
   });
 });
 
-// POST /api/auth/login/lender (Single authorized lender/owner login)
+// POST /api/auth/login/lender (Single authorized lender/owner login — supports TOTP 2FA)
 const loginLender = asyncHandler(async (req, res) => {
   requireFields(req.body, ['email', 'password']);
   const email = sanitizeString(req.body.email, 160).toLowerCase();
@@ -892,6 +957,28 @@ const loginLender = asyncHandler(async (req, res) => {
     throw new AppError('Invalid lender credentials.', 401);
   }
 
+  // If Admin 2FA (TOTP) is enabled, issue a short-lived challenge token instead of a session cookie
+  if (Number(admin.totp_enabled) === 1 && admin.totp_secret_enc) {
+    const challengeToken = jwt.sign(
+      {
+        id: admin.id,
+        role: 'admin',
+        purpose: 'admin_2fa',
+        tv: Number(admin.token_version || 0),
+        jti: crypto.randomBytes(12).toString('hex'),
+      },
+      getJwtSecret(),
+      { expiresIn: '5m' }
+    );
+    return res.json({
+      success: true,
+      requires_2fa: true,
+      challenge_token: challengeToken,
+      email_masked: maskEmailAddress(admin.email),
+      message: 'Enter the 6-digit code from your authenticator app or a recovery code.',
+    });
+  }
+
   await securityService.recordSuccessfulLogin('admins', admin, req, 'admin');
   await logAudit({
     actorRole: 'admin',
@@ -908,6 +995,7 @@ const loginLender = asyncHandler(async (req, res) => {
     email: admin.email,
     tv: Number(admin.token_version || 0),
   });
+  setSessionCookie(res, token, req);
 
   res.json({
     success: true,
@@ -919,7 +1007,301 @@ const loginLender = asyncHandler(async (req, res) => {
       email: admin.email,
       phone: admin.phone,
       business_name: admin.business_name,
+      totp_enabled: Boolean(admin.totp_enabled),
     },
+  });
+});
+
+// POST /api/auth/login/lender/verify-2fa (Complete TOTP or recovery code challenge)
+const verifyLender2FA = asyncHandler(async (req, res) => {
+  requireFields(req.body, ['challenge_token', 'code']);
+  const challengeToken = String(req.body.challenge_token || '').trim();
+  const code = sanitizeString(req.body.code, 32);
+
+  let decoded;
+  try {
+    decoded = jwt.verify(challengeToken, getJwtSecret());
+  } catch {
+    throw new AppError('Two-factor challenge expired or invalid. Please sign in again.', 401);
+  }
+  if (!decoded || decoded.purpose !== 'admin_2fa' || decoded.role !== 'admin') {
+    throw new AppError('Invalid two-factor challenge token.', 401);
+  }
+
+  const rows = await query(
+    `SELECT *,
+            (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked,
+            GREATEST(1, CEIL(TIMESTAMPDIFF(SECOND, NOW(), locked_until) / 60)) AS lock_mins_left
+     FROM admins WHERE id = ? LIMIT 1`,
+    [decoded.id]
+  );
+  if (rows.length === 0) throw new AppError('Authorized lender account not found.', 401);
+  const admin = rows[0];
+
+  if (Number(admin.is_locked) === 1) {
+    const minsLeft = Math.max(1, Number(admin.lock_mins_left || 1));
+    throw new AppError(`Lender account temporarily locked. Try again in ${minsLeft} minute(s).`, 423);
+  }
+  if (Number(decoded.tv) !== Number(admin.token_version || 0)) {
+    throw new AppError('Challenge invalidated due to session change. Please sign in again.', 401);
+  }
+  if (Number(admin.totp_enabled) !== 1 || !admin.totp_secret_enc) {
+    throw new AppError('Two-factor authentication is not enabled for this account.', 400);
+  }
+
+  const secret = decryptFieldSafe(admin.totp_secret_enc);
+  let methodUsed = null;
+  let recoveryCodesRemaining = null;
+
+  if (verifyTotpCode({ secret, code })) {
+    methodUsed = 'totp';
+  } else {
+    let storedHashes = [];
+    try {
+      storedHashes = typeof admin.totp_recovery_codes_json === 'string'
+        ? JSON.parse(admin.totp_recovery_codes_json || '[]')
+        : (Array.isArray(admin.totp_recovery_codes_json) ? admin.totp_recovery_codes_json : []);
+    } catch {
+      storedHashes = [];
+    }
+    const rec = consumeRecoveryCode(storedHashes, code);
+    if (rec.valid) {
+      methodUsed = 'recovery_code';
+      recoveryCodesRemaining = rec.remaining.length;
+      await query(
+        'UPDATE admins SET totp_recovery_codes_json = ? WHERE id = ?',
+        [JSON.stringify(rec.remaining), admin.id]
+      );
+      await securityService.logSecurityEvent({
+        eventType: 'ADMIN_2FA_RECOVERY_USED',
+        severity: 'high',
+        actorRole: 'admin',
+        actorId: admin.id,
+        identifier: admin.email,
+        req,
+        details: { recovery_codes_remaining: recoveryCodesRemaining },
+      });
+    }
+  }
+
+  if (!methodUsed) {
+    const failInfo = await securityService.recordFailedLogin('admins', admin.id, admin.email, req, 'admin');
+    if (failInfo.locked) {
+      throw new AppError('Lender account temporarily locked for 15 minutes after repeated invalid 2FA codes.', 423);
+    }
+    throw new AppError('Invalid 6-digit authenticator code or recovery code.', 401);
+  }
+
+  await securityService.recordSuccessfulLogin('admins', admin, req, 'admin');
+  await logAudit({
+    actorRole: 'admin',
+    actorId: admin.id,
+    action: 'LENDER_LOGIN',
+    entityType: 'admin',
+    entityId: admin.id,
+    details: { two_factor: methodUsed },
+    req,
+  });
+
+  const token = signToken({
+    id: admin.id,
+    role: 'admin',
+    email: admin.email,
+    tv: Number(admin.token_version || 0),
+  });
+  setSessionCookie(res, token, req);
+
+  res.json({
+    success: true,
+    token,
+    two_factor_method: methodUsed,
+    ...(recoveryCodesRemaining !== null ? { recovery_codes_remaining: recoveryCodesRemaining } : {}),
+    user: {
+      id: admin.id,
+      role: 'admin',
+      full_name: admin.full_name,
+      email: admin.email,
+      phone: admin.phone,
+      business_name: admin.business_name,
+      totp_enabled: true,
+    },
+  });
+});
+
+// GET /api/auth/2fa/status (Admin only)
+const getTwoFactorStatus = asyncHandler(async (req, res) => {
+  const [admin] = await query(
+    'SELECT totp_enabled, totp_enabled_at, totp_pending_secret_enc, totp_recovery_codes_json FROM admins WHERE id = ? LIMIT 1',
+    [req.user.id]
+  );
+  let codes = [];
+  try {
+    codes = typeof admin?.totp_recovery_codes_json === 'string'
+      ? JSON.parse(admin.totp_recovery_codes_json || '[]')
+      : (Array.isArray(admin?.totp_recovery_codes_json) ? admin.totp_recovery_codes_json : []);
+  } catch {
+    codes = [];
+  }
+  res.json({
+    success: true,
+    two_factor: {
+      enabled: Boolean(admin?.totp_enabled),
+      enabled_at: admin?.totp_enabled_at || null,
+      pending_setup: Boolean(admin?.totp_pending_secret_enc),
+      recovery_codes_remaining: codes.length,
+    },
+  });
+});
+
+// POST /api/auth/2fa/setup (Admin only — generates secret & local QR data URL)
+const setupTwoFactor = asyncHandler(async (req, res) => {
+  requireFields(req.body, ['password']);
+  const password = String(req.body.password);
+
+  const [admin] = await query('SELECT id, email, business_name, password_hash FROM admins WHERE id = ? LIMIT 1', [req.user.id]);
+  if (!admin) throw new AppError('Admin account not found.', 404);
+  const pwValid = await bcrypt.compare(password, admin.password_hash);
+  if (!pwValid) throw new AppError('Incorrect password.', 401);
+
+  const secret = generateTotpSecret(20);
+  const secretEnc = encryptField(secret);
+  await query('UPDATE admins SET totp_pending_secret_enc = ? WHERE id = ?', [secretEnc, admin.id]);
+
+  const issuer = admin.business_name || 'GVN Finance';
+  const otpauthUri = buildOtpAuthUri({ secret, accountName: admin.email, issuer });
+  const qrDataUrl = await qrcode.toDataURL(otpauthUri, { width: 220, margin: 1, errorCorrectionLevel: 'M' });
+
+  res.json({
+    success: true,
+    secret,
+    otpauth_uri: otpauthUri,
+    qr_data_url: qrDataUrl,
+    message: 'Scan the QR code with Google Authenticator, Authy, or 1Password, then enter the 6-digit code to activate 2FA.',
+  });
+});
+
+// POST /api/auth/2fa/enable (Admin only — verifies first TOTP code & returns 8 one-time recovery codes)
+const enableTwoFactor = asyncHandler(async (req, res) => {
+  requireFields(req.body, ['code']);
+  const code = sanitizeString(req.body.code, 16);
+
+  const [admin] = await query('SELECT id, email, totp_pending_secret_enc FROM admins WHERE id = ? LIMIT 1', [req.user.id]);
+  if (!admin || !admin.totp_pending_secret_enc) {
+    throw new AppError('No pending 2FA setup found. Click "Set Up Authenticator" first.', 400);
+  }
+  const secret = decryptFieldSafe(admin.totp_pending_secret_enc);
+  if (!verifyTotpCode({ secret, code })) {
+    throw new AppError('Invalid 6-digit authenticator code. Please check your device clock and try again.', 400);
+  }
+
+  const { plainCodes, hashedCodes } = generateRecoveryCodes(8);
+  await query(
+    `UPDATE admins
+     SET totp_enabled = 1,
+         totp_secret_enc = totp_pending_secret_enc,
+         totp_pending_secret_enc = NULL,
+         totp_recovery_codes_json = ?,
+         totp_enabled_at = NOW()
+     WHERE id = ?`,
+    [JSON.stringify(hashedCodes), admin.id]
+  );
+
+  await logAudit({
+    actorRole: 'admin',
+    actorId: admin.id,
+    action: 'ADMIN_2FA_ENABLED',
+    entityType: 'admin',
+    entityId: admin.id,
+    req,
+  });
+  await securityService.logSecurityEvent({
+    eventType: 'ADMIN_2FA_ENABLED',
+    severity: 'medium',
+    actorRole: 'admin',
+    actorId: admin.id,
+    identifier: admin.email,
+    req,
+  });
+
+  res.json({
+    success: true,
+    recovery_codes: plainCodes,
+    message: 'Two-factor authentication is now enabled. Save these 8 one-time recovery codes in a safe place!',
+  });
+});
+
+// POST /api/auth/2fa/disable (Admin only — requires password + TOTP/recovery code)
+const disableTwoFactor = asyncHandler(async (req, res) => {
+  requireFields(req.body, ['password', 'code']);
+  const password = String(req.body.password);
+  const code = sanitizeString(req.body.code, 32);
+
+  const [admin] = await query(
+    'SELECT id, email, phone, full_name, business_name, password_hash, totp_enabled, totp_secret_enc, totp_recovery_codes_json, token_version FROM admins WHERE id = ? LIMIT 1',
+    [req.user.id]
+  );
+  if (!admin) throw new AppError('Admin account not found.', 404);
+  const pwValid = await bcrypt.compare(password, admin.password_hash);
+  if (!pwValid) throw new AppError('Incorrect password.', 401);
+  if (!admin.totp_enabled || !admin.totp_secret_enc) {
+    throw new AppError('Two-factor authentication is already disabled.', 400);
+  }
+
+  const secret = decryptFieldSafe(admin.totp_secret_enc);
+  let verified = verifyTotpCode({ secret, code });
+  if (!verified) {
+    let storedHashes = [];
+    try {
+      storedHashes = typeof admin.totp_recovery_codes_json === 'string'
+        ? JSON.parse(admin.totp_recovery_codes_json || '[]')
+        : (Array.isArray(admin.totp_recovery_codes_json) ? admin.totp_recovery_codes_json : []);
+    } catch {
+      storedHashes = [];
+    }
+    verified = consumeRecoveryCode(storedHashes, code).valid;
+  }
+  if (!verified) {
+    throw new AppError('Invalid authenticator or recovery code.', 401);
+  }
+
+  const nextTv = Number(admin.token_version || 0) + 1;
+  await query(
+    `UPDATE admins
+     SET totp_enabled = 0,
+         totp_secret_enc = NULL,
+         totp_pending_secret_enc = NULL,
+         totp_recovery_codes_json = NULL,
+         totp_enabled_at = NULL,
+         token_version = ?
+     WHERE id = ?`,
+    [nextTv, admin.id]
+  );
+
+  // Rotate cookie for the active admin session while revoking all other sessions
+  const freshToken = signToken({ id: admin.id, role: 'admin', email: admin.email, tv: nextTv });
+  setSessionCookie(res, freshToken, req);
+
+  await logAudit({
+    actorRole: 'admin',
+    actorId: admin.id,
+    action: 'ADMIN_2FA_DISABLED',
+    entityType: 'admin',
+    entityId: admin.id,
+    req,
+  });
+  await securityService.logSecurityEvent({
+    eventType: 'ADMIN_2FA_DISABLED',
+    severity: 'high',
+    actorRole: 'admin',
+    actorId: admin.id,
+    identifier: admin.email,
+    req,
+  });
+
+  res.json({
+    success: true,
+    token: freshToken,
+    message: 'Two-factor authentication has been disabled and other active sessions were revoked.',
   });
 });
 
@@ -928,11 +1310,12 @@ const getCurrentUser = asyncHandler(async (req, res) => {
   if (req.user.role === 'admin') {
     const [admin] = await query(
       `SELECT id, full_name, email, phone, business_name, reminder_hour, reminder_minute,
-              timezone, email_reminders_enabled, daily_digest_enabled, default_interest_rate, last_login_at
+              timezone, email_reminders_enabled, daily_digest_enabled, default_interest_rate,
+              totp_enabled, totp_enabled_at, last_login_at
        FROM admins WHERE id = ?`,
       [req.user.id]
     );
-    return res.json({ success: true, user: { ...admin, role: 'admin' } });
+    return res.json({ success: true, user: { ...admin, totp_enabled: Boolean(admin?.totp_enabled), role: 'admin' } });
   }
 
   const [borrower] = await query(
@@ -946,7 +1329,7 @@ const getCurrentUser = asyncHandler(async (req, res) => {
      FROM borrowers WHERE id = ?`,
     [req.user.id]
   );
-  return res.json({ success: true, user: { ...borrower, role: 'borrower' } });
+  return res.json({ success: true, user: { ...decryptBorrowerRow(borrower), role: 'borrower' } });
 });
 
 // POST /api/auth/forgot-password
@@ -1104,10 +1487,11 @@ const sendTestEmailHandler = asyncHandler(async (req, res) => {
   });
 });
 
-// POST /api/auth/logout (Server-side JWT session revocation)
+// POST /api/auth/logout (Server-side JWT session revocation + clear HttpOnly cookie)
 const logoutHandler = asyncHandler(async (req, res) => {
   const table = req.user.role === 'admin' ? 'admins' : 'borrowers';
   await query(`UPDATE ${table} SET token_version = token_version + 1 WHERE id = ?`, [req.user.id]);
+  clearSessionCookie(res, req);
   await logAudit({
     actorRole: req.user.role,
     actorId: req.user.id,
@@ -1135,6 +1519,11 @@ module.exports = {
   confirmRegistrationOtp,
   loginBorrower,
   loginLender,
+  verifyLender2FA,
+  getTwoFactorStatus,
+  setupTwoFactor,
+  enableTwoFactor,
+  disableTwoFactor,
   logoutHandler,
   getCurrentUser,
   requestPasswordReset,

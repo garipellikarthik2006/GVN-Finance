@@ -182,17 +182,24 @@ const LVPayments = {
               <td>${LV.formatDateTime(t.transaction_date)}</td>
               <td>
                 <div class="flex gap-2">
-                  <button class="btn btn-outline btn-sm" onclick="LVPayments.downloadReceipt(${t.id}, '${LV.escapeHtml(t.transaction_code)}')">
+                  <button type="button" class="btn btn-outline btn-sm" data-tx-receipt="${t.id}" data-tx-code="${LV.escapeHtml(t.transaction_code)}">
                     <i data-lucide="download" width="14" height="14"></i> Receipt
                   </button>
                   ${role === 'admin' && !['loan_disbursement', 'reversal'].includes(t.transaction_type)
-                    ? `<button class="btn btn-ghost btn-sm text-danger" onclick="LVPayments.reverseTx(${t.id}, '${LV.escapeHtml(t.transaction_code)}')">Reverse</button>`
+                    ? `<button type="button" class="btn btn-ghost btn-sm text-danger" data-tx-reverse="${t.id}" data-tx-code="${LV.escapeHtml(t.transaction_code)}">Reverse</button>`
                     : ''}
                 </div>
               </td>
             </tr>
           `).join('')
         : `<tr><td colspan="${role === 'admin' ? 9 : 8}" style="text-align:center;padding:28px;" class="text-muted">No transactions found.</td></tr>`;
+
+      tbody.querySelectorAll('[data-tx-receipt]').forEach((btn) => {
+        btn.addEventListener('click', () => this.downloadReceipt(Number(btn.getAttribute('data-tx-receipt')), btn.getAttribute('data-tx-code') || 'receipt'));
+      });
+      tbody.querySelectorAll('[data-tx-reverse]').forEach((btn) => {
+        btn.addEventListener('click', () => this.reverseTx(Number(btn.getAttribute('data-tx-reverse')), btn.getAttribute('data-tx-code') || ''));
+      });
 
       LV.renderPagination('transactionsPagination', {
         total: this.pagination.total,

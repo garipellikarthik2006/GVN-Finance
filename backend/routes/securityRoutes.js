@@ -16,5 +16,8 @@ router.delete('/ips/:ip', securityController.unblockIpHandler);
 router.post('/borrowers/:id/unlock', securityController.unlockBorrowerHandler);
 router.post('/borrowers/:id/revoke-sessions', securityController.revokeBorrowerSessionsHandler);
 router.post('/borrowers/:id/clear-flag', securityController.clearBorrowerFlagHandler);
+router.get('/blacklist', securityController.listBlacklistHandler);
+router.post('/blacklist', securityController.addBlacklistHandler);
+router.delete('/blacklist/:id', securityController.removeBlacklistHandler);
 
 module.exports = router;

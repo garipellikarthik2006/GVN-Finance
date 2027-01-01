@@ -5,7 +5,8 @@ const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
 const { runHeavyJob } = require('../services/heavyJobRunner');
 const { logAudit } = require('../utils/auditLogger');
 const { sanitizeString } = require('../utils/validator');
-const { isPathInsideDir } = require('../utils/securityConfig');
+const { isPathInsideDir, maskIdNumber } = require('../utils/securityConfig');
+const { decryptBorrowerRow } = require('../utils/cryptoVault');
 const { verifyUploadedFileSignature, PRIVATE_UPLOAD_DIR } = require('../middleware/uploadMiddleware');
 const securityService = require('../services/securityService');
 
@@ -86,11 +87,12 @@ const uploadDocumentHandler = asyncHandler(async (req, res) => {
     }
   }
 
-  const [borrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
-  if (!borrower) {
+  const [rawBorrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
+  if (!rawBorrower) {
     removeUploadedFile();
     throw new AppError('Borrower not found.', 404);
   }
+  const borrower = decryptBorrowerRow(rawBorrower);
 
   const analysis = await runHeavyJob('analyzeUploadedDocument', {
     filePath: req.file.path,
@@ -270,7 +272,11 @@ const listDocuments = asyncHandler(async (req, res) => {
     params
   );
 
-  res.json({ success: true, rows, total: Number(countRows[0]?.total || 0) });
+  const safeRows = rows.map((r) => {
+    const plain = decryptBorrowerRow(r);
+    return { ...plain, id_number: maskIdNumber(plain.id_number) };
+  });
+  res.json({ success: true, rows: safeRows, total: Number(countRows[0]?.total || 0) });
 });
 
 // GET /api/documents/:id/file (Private secure streaming)

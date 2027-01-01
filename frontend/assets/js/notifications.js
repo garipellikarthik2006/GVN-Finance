@@ -57,12 +57,15 @@ const LVNotifications = {
                   </div>
                 </div>
                 ${!n.is_read
-                  ? `<button class="btn btn-outline btn-sm" onclick="LVNotifications.markRead(${n.id})">Mark Read</button>`
+                  ? `<button type="button" class="btn btn-outline btn-sm" data-notif-read="${n.id}">Mark Read</button>`
                   : ''}
               </div>
             </div>
           `).join('')
         : `<div class="empty-state"><h4>No notifications</h4><p>You're all caught up.</p></div>`;
+      container.querySelectorAll('[data-notif-read]').forEach((btn) => {
+        btn.addEventListener('click', () => this.markRead(Number(btn.getAttribute('data-notif-read'))));
+      });
     } catch (err) {
       LV.toast(err.message, 'error');
     }

@@ -24,6 +24,15 @@ CREATE TABLE IF NOT EXISTS admins (
   email_reminders_enabled TINYINT(1) NOT NULL DEFAULT 1,
   daily_digest_enabled TINYINT(1) NOT NULL DEFAULT 1,
   default_interest_rate DECIMAL(6,3) NOT NULL DEFAULT 2.000,
+  token_version INT UNSIGNED NOT NULL DEFAULT 0,
+  failed_login_attempts INT UNSIGNED NOT NULL DEFAULT 0,
+  locked_until DATETIME NULL,
+  last_login_ip VARCHAR(45) NULL,
+  totp_enabled TINYINT(1) NOT NULL DEFAULT 0,
+  totp_secret_enc VARCHAR(255) NULL,
+  totp_pending_secret_enc VARCHAR(255) NULL,
+  totp_recovery_codes_json JSON NULL,
+  totp_enabled_at DATETIME NULL,
   reset_token_hash VARCHAR(255) NULL,
   reset_token_expires_at DATETIME NULL,
   last_login_at DATETIME NULL,
@@ -46,15 +55,17 @@ CREATE TABLE IF NOT EXISTS borrowers (
   occupation VARCHAR(120) NOT NULL,
   monthly_income DECIMAL(15,2) NOT NULL DEFAULT 0.00,
   id_type ENUM('aadhaar','pan','passport','driving_license','voter_id','other') NOT NULL DEFAULT 'aadhaar',
-  id_number VARCHAR(64) NOT NULL,
+  id_number VARCHAR(255) NOT NULL,
+  id_number_hash VARCHAR(64) NULL,
   emergency_contact_name VARCHAR(120) NOT NULL,
-  emergency_contact_phone VARCHAR(24) NOT NULL,
+  emergency_contact_phone VARCHAR(255) NOT NULL,
   emergency_contact_relation VARCHAR(60) NOT NULL DEFAULT 'Family',
   bank_account_holder VARCHAR(140) NULL,
-  bank_account_number VARCHAR(40) NULL,
+  bank_account_number VARCHAR(255) NULL,
+  bank_account_hash VARCHAR(64) NULL,
   bank_ifsc VARCHAR(20) NULL,
   bank_name VARCHAR(120) NULL,
-  upi_id VARCHAR(120) NULL,
+  upi_id VARCHAR(255) NULL,
   face_photo_path VARCHAR(500) NULL,
   face_scan_verified TINYINT(1) NOT NULL DEFAULT 0,
   face_scanned_at DATETIME NULL,
@@ -63,6 +74,16 @@ CREATE TABLE IF NOT EXISTS borrowers (
   face_match_details JSON NULL,
   face_matched_at DATETIME NULL,
   status ENUM('active','inactive','blocked') NOT NULL DEFAULT 'active',
+  token_version INT UNSIGNED NOT NULL DEFAULT 0,
+  failed_login_attempts INT UNSIGNED NOT NULL DEFAULT 0,
+  locked_until DATETIME NULL,
+  last_login_ip VARCHAR(45) NULL,
+  registration_ip VARCHAR(45) NULL,
+  kyc_risk_flag TINYINT(1) NOT NULL DEFAULT 0,
+  kyc_risk_reason VARCHAR(500) NULL,
+  email_verified TINYINT(1) NOT NULL DEFAULT 0,
+  aadhaar_verified TINYINT(1) NOT NULL DEFAULT 0,
+  aadhaar_verified_at DATETIME NULL,
   reset_token_hash VARCHAR(255) NULL,
   reset_token_expires_at DATETIME NULL,
   last_login_at DATETIME NULL,
@@ -73,7 +94,9 @@ CREATE TABLE IF NOT EXISTS borrowers (
   UNIQUE KEY uq_borrowers_email (email),
   UNIQUE KEY uq_borrowers_mobile (mobile),
   KEY idx_borrowers_status (status),
-  KEY idx_borrowers_name (full_name)
+  KEY idx_borrowers_name (full_name),
+  KEY idx_borrowers_id_hash (id_number_hash),
+  KEY idx_borrowers_bank_hash (bank_account_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 3. LOAN APPLICATIONS
@@ -517,4 +540,36 @@ CREATE TABLE IF NOT EXISTS registration_verifications (
   UNIQUE KEY uq_reg_ver_token (verification_token),
   KEY idx_reg_ver_email (email),
   KEY idx_reg_ver_status (status, otp_expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 18. DEFAULTER & FRAUD HASH BLACKLIST (Stores HMAC-SHA256 hashes only — zero raw PII)
+CREATE TABLE IF NOT EXISTS defaulter_blacklist (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  identifier_type ENUM('id_number','aadhaar','pan','email','mobile','bank_account','upi_id') NOT NULL,
+  identifier_hash CHAR(64) NOT NULL,
+  masked_preview VARCHAR(64) NOT NULL,
+  reason VARCHAR(500) NOT NULL,
+  source_borrower_code VARCHAR(32) NULL,
+  added_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_blacklist_type_hash (identifier_type, identifier_hash),
+  KEY idx_blacklist_hash (identifier_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 19. PAYMENT WEBHOOK EVENTS (Signed webhook audit & idempotency store)
+CREATE TABLE IF NOT EXISTS webhook_events (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  provider VARCHAR(40) NOT NULL,
+  event_id VARCHAR(120) NOT NULL,
+  event_type VARCHAR(80) NOT NULL,
+  signature_valid TINYINT(1) NOT NULL DEFAULT 0,
+  status ENUM('Processed','Ignored','Failed') NOT NULL DEFAULT 'Processed',
+  payload_hash CHAR(64) NOT NULL,
+  notes VARCHAR(500) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_webhook_provider_event (provider, event_id),
+  KEY idx_webhook_type (event_type),
+  KEY idx_webhook_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

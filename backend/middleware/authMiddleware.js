@@ -4,25 +4,126 @@ const { AppError, asyncHandler } = require('./errorMiddleware');
 const { getJwtSecret } = require('../utils/securityConfig');
 const securityService = require('../services/securityService');
 
+const SESSION_COOKIE_NAME = 'lv_session';
+const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60; // 12h (matches JWT_EXPIRES_IN default)
 const FILE_QUERY_TOKEN_RE = /^\/api\/(documents\/\d+\/file|borrowers\/\d+\/face-photo|payments\/transactions\/\d+\/receipt|loans\/\d+\/agreement)(\?|$)/;
+
+function parseCookies(req) {
+  const header = req?.headers?.cookie;
+  const cookies = {};
+  if (!header || typeof header !== 'string') return cookies;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(val);
+    } catch {
+      cookies[key] = val;
+    }
+  }
+  return cookies;
+}
+
+function shouldUseSecureCookie(req) {
+  const mode = String(process.env.COOKIE_SECURE || 'auto').trim().toLowerCase();
+  if (mode === 'true' || mode === '1') return true;
+  if (mode === 'false' || mode === '0') return false;
+  const xfProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (req?.secure || xfProto === 'https') return true;
+  const host = String(req?.get?.('host') || '').toLowerCase();
+  const isLocalHost = host.startsWith('localhost') || host.startsWith('127.0.0.1') || host.startsWith('[::1]');
+  return process.env.NODE_ENV === 'production' && !isLocalHost;
+}
+
+function setSessionCookie(res, token, req) {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
+  ];
+  if (shouldUseSecureCookie(req)) parts.push('Secure');
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(res, req) {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  ];
+  if (shouldUseSecureCookie(req)) parts.push('Secure');
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+function isSameOriginForCookieCsrf(req) {
+  const method = String(req.method || 'GET').toUpperCase();
+  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return true;
+
+  const origin = req.headers.origin;
+  const referer = req.headers.referer;
+  const source = origin || referer;
+  if (!source) return true; // Non-browser clients / same-origin form posts omitting Origin
+
+  try {
+    const sourceUrl = new URL(source);
+    const reqHost = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase();
+    if (reqHost && sourceUrl.host.toLowerCase() === reqHost) return true;
+    if (process.env.APP_URL) {
+      const appUrl = new URL(process.env.APP_URL);
+      if (sourceUrl.host.toLowerCase() === appUrl.host.toLowerCase()) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 const protect = asyncHandler(async (req, res, next) => {
   let token = null;
+  let authSource = null;
+
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.slice(7).trim();
-  } else if (
-    req.method === 'GET' &&
-    req.query &&
-    req.query.token &&
-    FILE_QUERY_TOKEN_RE.test(req.originalUrl || '')
-  ) {
-    // Allow token query parameter strictly on authenticated GET file preview/download endpoints
-    token = String(req.query.token).trim();
+    authSource = 'bearer';
+  } else {
+    const cookies = parseCookies(req);
+    if (cookies[SESSION_COOKIE_NAME]) {
+      token = String(cookies[SESSION_COOKIE_NAME]).trim();
+      authSource = 'cookie';
+    } else if (
+      req.method === 'GET' &&
+      req.query &&
+      req.query.token &&
+      FILE_QUERY_TOKEN_RE.test(req.originalUrl || '')
+    ) {
+      // Allow token query parameter strictly on authenticated GET file preview/download endpoints
+      token = String(req.query.token).trim();
+      authSource = 'query';
+    }
   }
 
   if (!token) {
     throw new AppError('Authentication required. Please log in.', 401);
+  }
+
+  if (authSource === 'cookie' && !isSameOriginForCookieCsrf(req)) {
+    securityService.logSecurityEvent({
+      eventType: 'CSRF_ORIGIN_MISMATCH',
+      severity: 'high',
+      actorRole: 'anonymous',
+      req,
+      details: { origin: req.headers.origin || null, referer: req.headers.referer || null, path: req.originalUrl },
+    }).catch(() => {});
+    throw new AppError('Cross-origin request blocked by CSRF protection.', 403);
   }
 
   const secret = getJwtSecret();
@@ -30,6 +131,9 @@ const protect = asyncHandler(async (req, res, next) => {
 
   if (!decoded || !decoded.id || !decoded.role) {
     throw new AppError('Invalid token payload.', 401);
+  }
+  if (decoded.purpose === 'admin_2fa') {
+    throw new AppError('Two-factor authentication verification is required before accessing this resource.', 401);
   }
 
   if (decoded.role === 'admin') {
@@ -93,4 +197,12 @@ const protect = asyncHandler(async (req, res, next) => {
   throw new AppError('Unrecognized user role.', 403);
 });
 
-module.exports = { protect, FILE_QUERY_TOKEN_RE };
+module.exports = {
+  protect,
+  SESSION_COOKIE_NAME,
+  parseCookies,
+  shouldUseSecureCookie,
+  setSessionCookie,
+  clearSessionCookie,
+  FILE_QUERY_TOKEN_RE,
+};

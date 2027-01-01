@@ -9,6 +9,7 @@ const notificationService = require('../services/notificationService');
 const paymentGatewayService = require('../services/paymentGatewayService');
 const securityService = require('../services/securityService');
 const { isPathInsideDir } = require('../utils/securityConfig');
+const { encryptField, decryptBorrowerRow, blindIndex, normalizeIdentifierForHash } = require('../utils/cryptoVault');
 const { getTodayIST, formatINR, roundMoney, toPaise } = require('../utils/money');
 const { sanitizeString, requireFields, assertPositiveNumber, assertNonNegativeNumber } = require('../utils/validator');
 const loanModel = require('../models/loanModel');
@@ -21,8 +22,9 @@ const createDisbursementOrder = asyncHandler(async (req, res) => {
   const applicationId = req.body.application_id ? Number(req.body.application_id) : null;
   const loanId = req.body.loan_id ? Number(req.body.loan_id) : null;
 
-  const [borrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
-  if (!borrower) throw new AppError('Borrower not found.', 404);
+  const [rawBorrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
+  if (!rawBorrower) throw new AppError('Borrower not found.', 404);
+  const borrower = decryptBorrowerRow(rawBorrower);
   if (borrower.status === 'blocked') {
     throw new AppError('Cannot disburse funds to a blocked/suspended borrower account.', 403);
   }
@@ -125,8 +127,9 @@ const approveLoan = asyncHandler(async (req, res) => {
   let referenceNumber = sanitizeString(req.body.disbursement_reference || '', 100);
   const lenderNotes = sanitizeString(req.body.lender_notes || '', 1000);
 
-  const [borrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
-  if (!borrower) throw new AppError('Borrower not found.', 404);
+  const [rawBorrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
+  if (!rawBorrower) throw new AppError('Borrower not found.', 404);
+  const borrower = decryptBorrowerRow(rawBorrower);
   if (borrower.status === 'blocked') {
     throw new AppError('Cannot approve or disburse funds to a blocked/suspended borrower account.', 403);
   }
@@ -174,10 +177,18 @@ const approveLoan = asyncHandler(async (req, res) => {
       `UPDATE borrowers SET
          bank_account_holder = COALESCE(?, bank_account_holder),
          bank_account_number = COALESCE(?, bank_account_number),
+         bank_account_hash = COALESCE(?, bank_account_hash),
          bank_ifsc = COALESCE(?, bank_ifsc),
          bank_name = COALESCE(?, bank_name)
        WHERE id = ?`,
-      [bankHolder || null, bankNumber || null, bankIfsc || null, bankName || null, borrowerId]
+      [
+        bankHolder || null,
+        bankNumber ? encryptField(bankNumber) : null,
+        bankNumber ? blindIndex(normalizeIdentifierForHash('bank_account', bankNumber), 'bank_account') : null,
+        bankIfsc || null,
+        bankName || null,
+        borrowerId,
+      ]
     );
   }
   const effectiveBorrower = {
@@ -469,13 +480,14 @@ const activateLoan = asyncHandler(async (req, res) => {
     payout_mode = 'manual',
   } = req.body;
 
-  const [loanLookup] = await query(
+  const [rawLoanLookup] = await query(
     `SELECT l.*, b.mobile AS borrower_mobile, b.full_name AS borrower_name, b.email AS borrower_email,
             b.borrower_code, b.bank_account_holder, b.bank_account_number, b.bank_ifsc, b.bank_name, b.upi_id
      FROM loans l JOIN borrowers b ON b.id = l.borrower_id WHERE l.id = ? LIMIT 1`,
     [loanId]
   );
-  if (!loanLookup) throw new AppError('Loan not found.', 404);
+  if (!rawLoanLookup) throw new AppError('Loan not found.', 404);
+  const loanLookup = decryptBorrowerRow(rawLoanLookup);
   if (loanLookup.status !== 'Pending Activation') {
     throw new AppError(`Loan is already in "${loanLookup.status}" state.`, 400);
   }

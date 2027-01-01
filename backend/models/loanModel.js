@@ -1,4 +1,5 @@
 const { query } = require('../config/database');
+const { decryptBorrowerRow } = require('../utils/cryptoVault');
 
 async function findById(id) {
   const rows = await query(
@@ -9,7 +10,7 @@ async function findById(id) {
      WHERE l.id = ? LIMIT 1`,
     [id]
   );
-  return rows[0] || null;
+  return rows[0] ? decryptBorrowerRow(rows[0]) : null;
 }
 
 async function findAll({ borrowerId = null, status = '', search = '', limit = 50, offset = 0 } = {}) {

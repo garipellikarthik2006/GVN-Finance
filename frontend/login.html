@@ -110,6 +110,18 @@
             Public lender registration is disabled for security. Lender account is provisioned via secure setup.
           </div>
         </form>
+
+        <!-- Lender 2FA Challenge Form (Shown when TOTP is enabled) -->
+        <form id="lender2faForm" class="hidden" novalidate>
+          <div class="badge badge-success mb-3">Two-Factor Authentication (TOTP)</div>
+          <p class="text-muted mb-3" id="lender2faEmailInfo" style="font-size:13px;">Enter the 6-digit code from your authenticator app or a recovery code.</p>
+          <div class="form-group mb-4">
+            <label class="form-label">Authenticator Code or Recovery Code <span class="req">*</span></label>
+            <input type="text" id="lender2faCodeInput" name="code" class="form-control font-mono" placeholder="123456 or ABCDE-12345" autocomplete="one-time-code" required />
+          </div>
+          <button type="submit" class="btn btn-navy btn-lg" style="width:100%;">Verify &amp; Sign In</button>
+          <button type="button" id="lender2faBackBtn" class="btn btn-ghost btn-sm mt-3" style="width:100%;">Back to Password Sign In</button>
+        </form>
       </div>
     </main>
   </div>

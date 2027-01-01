@@ -1,4 +1,6 @@
 const express = require('express');
+const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -11,6 +13,7 @@ const { ensureOnlinePaymentSchema } = require('./database/migratePayments');
 const { ensureSecuritySchema } = require('./database/migrateSecurity');
 const { notFoundHandler, errorHandler } = require('./middleware/errorMiddleware');
 const { ipSecurityMiddleware, extraSecurityHeaders } = require('./middleware/securityMiddleware');
+const { isPathInsideDir } = require('./utils/securityConfig');
 const { startReminderJob } = require('./jobs/reminderJob');
 
 const authRoutes = require('./routes/authRoutes');
@@ -23,6 +26,7 @@ const paymentRoutes = require('./routes/paymentRoutes');
 const reminderRoutes = require('./routes/reminderRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const securityRoutes = require('./routes/securityRoutes');
+const webhookRoutes = require('./routes/webhookRoutes');
 
 const app = express();
 
@@ -32,7 +36,13 @@ app.disable('x-powered-by');
 // Trust first reverse proxy hop (Nginx, Railway, Render, Cloudflare Tunnel)
 app.set('trust proxy', 1);
 
-// Security HTTP headers (allowing CDN libs for Chart.js, FullCalendar, Lucide, SweetAlert2, Google Fonts, and Razorpay Checkout)
+// Generate a per-request cryptographic nonce for strict Content-Security-Policy
+app.use((req, res, next) => {
+  res.locals.cspNonce = crypto.randomBytes(16).toString('base64');
+  next();
+});
+
+// Strict Security HTTP headers — zero 'unsafe-inline' in scriptSrc, scriptSrcAttr locked to 'none'
 app.use(
   helmet({
     contentSecurityPolicy: {
@@ -40,14 +50,15 @@ app.use(
         defaultSrc: ["'self'"],
         scriptSrc: [
           "'self'",
-          "'unsafe-inline'",
+          (req, res) => `'nonce-${res.locals.cspNonce}'`,
           'https://cdn.jsdelivr.net',
           'https://unpkg.com',
           'https://checkout.razorpay.com',
           'https://cdn.razorpay.com',
           'https://*.razorpay.com',
+          'https://*.rzp.io',
         ],
-        scriptSrcAttr: ["'unsafe-inline'"],
+        scriptSrcAttr: ["'none'"],
         styleSrc: [
           "'self'",
           "'unsafe-inline'",
@@ -82,6 +93,8 @@ app.use(
           'https://*.razorpay.com',
           'https://*.rzp.io',
         ],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
         upgradeInsecureRequests: null,
       },
     },
@@ -98,6 +111,9 @@ app.use(
     credentials: true,
   })
 );
+
+// Signed Webhooks MUST be mounted with raw body parsing BEFORE express.json()
+app.use('/api/webhooks', webhookRoutes);
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
@@ -145,6 +161,39 @@ app.use('/api/security', securityRoutes);
 
 // Static Frontend (Pure HTML/CSS/JS) — private uploads are NEVER exposed statically
 const frontendDir = path.resolve(__dirname, '../frontend');
+
+// Inject per-request CSP nonce into every served HTML <script> tag before express.static
+app.use((req, res, next) => {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || req.path.startsWith('/api/')) {
+    return next();
+  }
+  const cleanPath = decodeURIComponent(req.path || '/');
+  let targetFile = null;
+  if (cleanPath === '/' || cleanPath.endsWith('/')) {
+    targetFile = path.resolve(frontendDir, `.${cleanPath}index.html`);
+  } else if (/\.html$/i.test(cleanPath)) {
+    targetFile = path.resolve(frontendDir, `.${cleanPath}`);
+  } else {
+    return next();
+  }
+  if (!isPathInsideDir(targetFile, frontendDir) || !fs.existsSync(targetFile)) {
+    return next();
+  }
+  try {
+    const stat = fs.statSync(targetFile);
+    if (!stat.isFile()) return next();
+    const rawHtml = fs.readFileSync(targetFile, 'utf8');
+    const nonce = res.locals.cspNonce;
+    const injectedHtml = rawHtml.replace(/<script(?![^>]*\bnonce=)([^>]*)>/gi, `<script nonce="${nonce}"$1>`);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'HEAD') return res.status(200).end();
+    return res.status(200).send(injectedHtml);
+  } catch {
+    return next();
+  }
+});
+
 app.use(
   express.static(frontendDir, {
     setHeaders: (res, filePath) => {

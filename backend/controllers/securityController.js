@@ -2,6 +2,8 @@ const { query } = require('../config/database');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
 const { logAudit } = require('../utils/auditLogger');
 const { getClientIp, isLoopbackIp, maskIdNumber } = require('../utils/securityConfig');
+const { decryptBorrowerRow } = require('../utils/cryptoVault');
+const { addToBlacklist } = require('../services/blacklistService');
 const { isValidIpAddress, sanitizeString, requireFields } = require('../utils/validator');
 const securityService = require('../services/securityService');
 
@@ -70,7 +72,10 @@ const getSecurityOverview = asyncHandler(async (req, res) => {
       flagged_borrowers: flaggedBorrowers.length,
       locked_borrowers: lockedBorrowers.length,
     },
-    flagged_borrowers: flaggedBorrowers.map((b) => ({ ...b, id_number: maskIdNumber(b.id_number) })),
+    flagged_borrowers: flaggedBorrowers.map((b) => {
+      const plain = decryptBorrowerRow(b);
+      return { ...plain, id_number: maskIdNumber(plain.id_number) };
+    }),
     locked_borrowers: lockedBorrowers,
     recent_events: recentEvents,
   });
@@ -291,6 +296,101 @@ const clearBorrowerFlagHandler = asyncHandler(async (req, res) => {
   res.json({ success: true, message: `Fraud/KYC risk flag cleared for ${rows[0].full_name}.` });
 });
 
+// GET /api/security/blacklist
+const listBlacklistHandler = asyncHandler(async (req, res) => {
+  const { identifier_type = '', search = '' } = req.query;
+  const where = [];
+  const params = [];
+
+  if (identifier_type) {
+    where.push('identifier_type = ?');
+    params.push(sanitizeString(identifier_type, 32));
+  }
+  if (search && search.trim()) {
+    const like = `%${search.trim()}%`;
+    where.push('(masked_preview LIKE ? OR reason LIKE ? OR COALESCE(source_borrower_code, "") LIKE ?)');
+    params.push(like, like, like);
+  }
+
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const rows = await query(
+    `SELECT id, identifier_type, masked_preview, reason, source_borrower_code, added_by, created_at
+     FROM defaulter_blacklist ${whereSql}
+     ORDER BY created_at DESC LIMIT 200`,
+    params
+  );
+  res.json({ success: true, rows, total: rows.length });
+});
+
+// POST /api/security/blacklist
+const addBlacklistHandler = asyncHandler(async (req, res) => {
+  requireFields(req.body, ['identifier_type', 'value']);
+  const type = sanitizeString(req.body.identifier_type, 32);
+  const value = sanitizeString(req.body.value, 160);
+  const reason = sanitizeString(req.body.reason || 'Manually blacklisted by administrator', 500);
+  const sourceCode = req.body.source_borrower_code ? sanitizeString(req.body.source_borrower_code, 32) : null;
+
+  const allowedTypes = ['aadhaar', 'pan', 'id_number', 'email', 'mobile', 'bank_account', 'upi_id'];
+  if (!allowedTypes.includes(type)) {
+    throw new AppError('Invalid identifier type for blacklist.', 400);
+  }
+
+  const entry = await addToBlacklist({
+    type,
+    value,
+    reason,
+    sourceBorrowerCode: sourceCode,
+    addedBy: req.user.id,
+  });
+  if (!entry) throw new AppError('Identifier value cannot be empty.', 400);
+
+  await logAudit({
+    actorRole: 'admin',
+    actorId: req.user.id,
+    action: 'BLACKLIST_ADD',
+    entityType: 'defaulter_blacklist',
+    details: { identifier_type: entry.identifier_type, masked_preview: entry.masked_preview, reason },
+    req,
+  });
+  await securityService.logSecurityEvent({
+    eventType: 'BLACKLIST_ADDED',
+    severity: 'high',
+    actorRole: 'admin',
+    actorId: req.user.id,
+    req,
+    details: { identifier_type: entry.identifier_type, masked_preview: entry.masked_preview, reason },
+  });
+
+  res.status(201).json({
+    success: true,
+    message: `Added ${entry.identifier_type} (${entry.masked_preview}) to the hashed defaulter blacklist.`,
+    entry: {
+      identifier_type: entry.identifier_type,
+      masked_preview: entry.masked_preview,
+      reason: entry.reason,
+    },
+  });
+});
+
+// DELETE /api/security/blacklist/:id
+const removeBlacklistHandler = asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  const rows = await query('SELECT id, identifier_type, masked_preview FROM defaulter_blacklist WHERE id = ? LIMIT 1', [id]);
+  if (rows.length === 0) throw new AppError('Blacklist entry not found.', 404);
+
+  await query('DELETE FROM defaulter_blacklist WHERE id = ?', [id]);
+  await logAudit({
+    actorRole: 'admin',
+    actorId: req.user.id,
+    action: 'BLACKLIST_REMOVE',
+    entityType: 'defaulter_blacklist',
+    entityId: id,
+    details: { identifier_type: rows[0].identifier_type, masked_preview: rows[0].masked_preview },
+    req,
+  });
+  res.json({ success: true, message: 'Entry removed from defaulter blacklist.' });
+});
+
 module.exports = {
   getSecurityOverview,
   listSecurityEvents,
@@ -300,4 +400,7 @@ module.exports = {
   unlockBorrowerHandler,
   revokeBorrowerSessionsHandler,
   clearBorrowerFlagHandler,
+  listBlacklistHandler,
+  addBlacklistHandler,
+  removeBlacklistHandler,
 };

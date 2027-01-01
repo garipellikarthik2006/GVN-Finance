@@ -75,6 +75,57 @@
         <div class="card mt-4" style="max-width:760px;">
           <div class="card-header">
             <div>
+              <div class="card-title">Two-Factor Authentication (Admin TOTP)</div>
+              <div class="card-subtitle">Protect the lender console with Google Authenticator, Authy, or 1Password (RFC 6238) + 8 recovery codes</div>
+            </div>
+            <span class="badge badge-neutral" id="totpStatusBadge">Checking...</span>
+          </div>
+          <div class="card-body" style="font-size:13.5px;">
+            <div id="totpStatusText" class="text-muted mb-3">Checking 2FA status...</div>
+
+            <!-- Enable 2FA Flow -->
+            <div id="totpEnablePanel">
+              <div class="flex gap-2" style="flex-wrap:wrap;align-items:center;">
+                <input type="password" id="totpSetupPassword" class="form-control" style="max-width:260px;" placeholder="Enter current master password" />
+                <button type="button" id="totpStartSetupBtn" class="btn btn-primary btn-sm">Set Up Authenticator</button>
+              </div>
+              <div id="totpQrStep" class="hidden mt-4" style="padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--surface-alt);">
+                <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;">
+                  <img id="totpQrImage" src="" alt="TOTP QR Code" style="width:180px;height:180px;border-radius:8px;border:1px solid var(--border);background:#fff;padding:6px;" />
+                  <div style="flex:1;min-width:220px;">
+                    <div style="font-weight:700;margin-bottom:6px;">1. Scan with Authenticator App</div>
+                    <div class="text-muted" style="font-size:12.5px;margin-bottom:10px;">Generated locally on this server — secret never leaves your host. Manual entry key:</div>
+                    <code id="totpManualSecret" style="display:inline-block;padding:6px 10px;border-radius:6px;background:var(--surface);border:1px solid var(--border);font-size:13px;letter-spacing:0.06em;user-select:all;"></code>
+                    <div style="font-weight:700;margin:14px 0 6px;">2. Enter 6-Digit Code to Activate</div>
+                    <div class="flex gap-2" style="flex-wrap:wrap;">
+                      <input type="text" id="totpVerifyCodeInput" class="form-control font-mono" style="max-width:160px;" maxlength="6" placeholder="123456" />
+                      <button type="button" id="totpConfirmEnableBtn" class="btn btn-success btn-sm">Verify &amp; Enable 2FA</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div id="totpRecoveryCodesBox" class="hidden mt-4" style="padding:16px;border:1px solid var(--warning);border-radius:12px;background:rgba(245,158,11,0.08);">
+                <div style="font-weight:700;color:var(--warning);margin-bottom:6px;">Save These 8 One-Time Recovery Codes Now!</div>
+                <div class="text-muted" style="font-size:12px;margin-bottom:10px;">Each code works once if you lose your authenticator device. They will not be shown again.</div>
+                <div id="totpRecoveryCodesList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;"></div>
+              </div>
+            </div>
+
+            <!-- Disable 2FA Flow -->
+            <div id="totpDisablePanel" class="hidden mt-3" style="padding-top:14px;border-top:1px solid var(--border);">
+              <div style="font-weight:600;margin-bottom:8px;">Disable Two-Factor Authentication</div>
+              <div class="flex gap-2" style="flex-wrap:wrap;align-items:center;">
+                <input type="password" id="totpDisablePassword" class="form-control" style="max-width:220px;" placeholder="Master password" />
+                <input type="text" id="totpDisableCode" class="form-control font-mono" style="max-width:180px;" placeholder="6-digit or recovery code" />
+                <button type="button" id="totpDisableBtn" class="btn btn-danger btn-sm">Disable 2FA</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mt-4" style="max-width:760px;">
+          <div class="card-header">
+            <div>
               <div class="card-title">Razorpay &amp; Online Payment Gateway Status</div>
               <div class="card-subtitle">Controls borrower UPI/NetBanking/Card repayments &amp; lender-to-borrower bank payouts</div>
             </div>
@@ -136,9 +187,116 @@
               ? 'Sandbox Payout Fallback Active (Razorpay Checkout is active; RazorpayX Payouts add-on is not enabled on this API key)'
               : 'Not configured (set RAZORPAY_ACCOUNT_NUMBER in .env for live bank IMPS payouts)');
         body.innerHTML = gw.mode === 'razorpay'
-          ? `<div><strong>Razorpay Checkout:</strong> Connected (${LV.escapeHtml(gw.key_id_preview)})</div><div class="mt-2"><strong>RazorpayX Bank Payouts:</strong> ${xText}</div>`
-          : `<div>GVN Finance is running with the built-in <strong>Sandbox Payment Gateway</strong> (supports UPI, NetBanking, Cards, AutoPay Mandates, and Instant Bank Payout simulation).</div><div class="text-muted mt-2">To connect live or test Razorpay Checkout, add your free Razorpay Test Keys to <code>.env</code>: <code>RAZORPAY_KEY_ID</code>, <code>RAZORPAY_KEY_SECRET</code>, and optional <code>RAZORPAY_ACCOUNT_NUMBER</code>, then restart the server.</div>`;
+          ? `<div><strong>Razorpay Checkout:</strong> Connected (${LV.escapeHtml(gw.key_id_preview)})</div>
+             <div class="mt-2"><strong>Webhook Endpoint:</strong> <code>${LV.escapeHtml(window.location.origin + (gw.webhook_path || '/api/webhooks/razorpay'))}</code> — <span class="badge ${gw.webhook_configured ? 'badge-success' : 'badge-warning'}">${gw.webhook_configured ? 'Signature Verified' : 'Secret Not Set'}</span></div>
+             <div class="mt-2"><strong>RazorpayX Bank Payouts:</strong> ${xText}</div>`
+          : `<div>GVN Finance is running with the built-in <strong>Sandbox Payment Gateway</strong> (supports UPI, NetBanking, Cards, AutoPay Mandates, and Instant Bank Payout simulation).</div>
+             <div class="mt-2"><strong>Signed Webhook Endpoint:</strong> <code>${LV.escapeHtml(window.location.origin + (gw.webhook_path || '/api/webhooks/razorpay'))}</code> — <span class="badge ${gw.webhook_configured ? 'badge-success' : 'badge-warning'}">${gw.webhook_configured ? 'RAZORPAY_WEBHOOK_SECRET Set' : 'Add RAZORPAY_WEBHOOK_SECRET'}</span></div>
+             <div class="text-muted mt-2">To connect live or test Razorpay Checkout, add your free Razorpay Test Keys to <code>.env</code>: <code>RAZORPAY_KEY_ID</code>, <code>RAZORPAY_KEY_SECRET</code>, <code>RAZORPAY_WEBHOOK_SECRET</code>, and optional <code>RAZORPAY_ACCOUNT_NUMBER</code>, then restart the server.</div>`;
       } catch { /* ignore */ }
+
+      // Admin 2FA (TOTP) Management
+      async function refreshTotpStatus() {
+        try {
+          const data = (await LV.request('/auth/2fa/status')).two_factor;
+          const badge = document.getElementById('totpStatusBadge');
+          const txt = document.getElementById('totpStatusText');
+          const enablePanel = document.getElementById('totpEnablePanel');
+          const disablePanel = document.getElementById('totpDisablePanel');
+          if (data.enabled) {
+            badge.className = 'badge badge-success';
+            badge.textContent = '2FA Enabled';
+            txt.textContent = `Protected since ${data.enabled_at ? LV.formatDateTime(data.enabled_at) : 'active'}. Recovery codes remaining: ${data.recovery_codes_remaining}.`;
+            enablePanel.classList.add('hidden');
+            disablePanel.classList.remove('hidden');
+          } else {
+            badge.className = 'badge badge-warning';
+            badge.textContent = 'Not Enabled';
+            txt.textContent = 'Enable TOTP 2FA to require a 6-digit authenticator code on every admin sign-in.';
+            enablePanel.classList.remove('hidden');
+            disablePanel.classList.add('hidden');
+          }
+        } catch (err) {
+          LV.toast(err.message, 'error');
+        }
+      }
+      refreshTotpStatus();
+
+      document.getElementById('totpStartSetupBtn')?.addEventListener('click', async () => {
+        const password = document.getElementById('totpSetupPassword').value;
+        if (!password) return LV.toast('Enter your current master password first.', 'warning');
+        const btn = document.getElementById('totpStartSetupBtn');
+        btn.disabled = true;
+        try {
+          const res = await LV.request('/auth/2fa/setup', {
+            method: 'POST',
+            body: JSON.stringify({ password }),
+          });
+          document.getElementById('totpQrImage').src = res.qr_data_url;
+          document.getElementById('totpManualSecret').textContent = res.secret;
+          document.getElementById('totpQrStep').classList.remove('hidden');
+          document.getElementById('totpRecoveryCodesBox').classList.add('hidden');
+          LV.toast(res.message, 'info');
+        } catch (err) {
+          LV.toast(err.message, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById('totpConfirmEnableBtn')?.addEventListener('click', async () => {
+        const code = document.getElementById('totpVerifyCodeInput').value.trim();
+        if (!/^\d{6}$/.test(code)) return LV.toast('Enter the 6-digit code from your authenticator app.', 'warning');
+        const btn = document.getElementById('totpConfirmEnableBtn');
+        btn.disabled = true;
+        try {
+          const res = await LV.request('/auth/2fa/enable', {
+            method: 'POST',
+            body: JSON.stringify({ code }),
+          });
+          const list = document.getElementById('totpRecoveryCodesList');
+          list.innerHTML = (res.recovery_codes || []).map((c) => `<code style="padding:6px 8px;background:var(--surface);border:1px solid var(--border);border-radius:6px;text-align:center;font-weight:700;">${LV.escapeHtml(c)}</code>`).join('');
+          document.getElementById('totpQrStep').classList.add('hidden');
+          document.getElementById('totpRecoveryCodesBox').classList.remove('hidden');
+          document.getElementById('totpSetupPassword').value = '';
+          document.getElementById('totpVerifyCodeInput').value = '';
+          document.getElementById('totpStatusBadge').className = 'badge badge-success';
+          document.getElementById('totpStatusBadge').textContent = '2FA Enabled';
+          document.getElementById('totpStatusText').textContent = `2FA is now active! Save the recovery codes below before leaving this page. (${(res.recovery_codes || []).length} codes generated)`;
+          document.getElementById('totpDisablePanel').classList.remove('hidden');
+          LV.toast(res.message, 'success');
+        } catch (err) {
+          LV.toast(err.message, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById('totpDisableBtn')?.addEventListener('click', async () => {
+        const password = document.getElementById('totpDisablePassword').value;
+        const code = document.getElementById('totpDisableCode').value.trim();
+        if (!password || !code) return LV.toast('Enter both your password and authenticator/recovery code.', 'warning');
+        const ok = await LV.confirmDialog({
+          title: 'Disable Two-Factor Authentication?',
+          text: 'Your admin console will revert to password-only login and other active sessions will be revoked.',
+          confirmText: 'Disable 2FA',
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          const res = await LV.request('/auth/2fa/disable', {
+            method: 'POST',
+            body: JSON.stringify({ password, code }),
+          });
+          document.getElementById('totpDisablePassword').value = '';
+          document.getElementById('totpDisableCode').value = '';
+          document.getElementById('totpRecoveryCodesBox').classList.add('hidden');
+          LV.toast(res.message, 'success');
+          refreshTotpStatus();
+        } catch (err) {
+          LV.toast(err.message, 'error');
+        }
+      });
 
       try {
         const em = (await LV.request('/auth/email-status')).email;

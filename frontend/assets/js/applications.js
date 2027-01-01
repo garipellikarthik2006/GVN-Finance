@@ -65,10 +65,13 @@ const LVApplications = {
               <td style="text-transform:capitalize;">${LV.escapeHtml(a.collateral_category)} (${a.collaterals_count})</td>
               <td>${a.documents_count} doc(s)</td>
               <td>${LV.badge(a.status)}</td>
-              <td><button class="btn btn-primary btn-sm" onclick="LVApplications.openReviewModal(${a.id})">Review</button></td>
+              <td><button type="button" class="btn btn-primary btn-sm" data-app-review="${a.id}">Review</button></td>
             </tr>
           `).join('')
         : '<tr><td colspan="8" style="text-align:center;padding:28px;" class="text-muted">No loan applications match your filter.</td></tr>';
+      tbody.querySelectorAll('[data-app-review]').forEach((btn) => {
+        btn.addEventListener('click', () => this.openReviewModal(Number(btn.getAttribute('data-app-review'))));
+      });
 
       LV.renderPagination('appsPagination', {
         total: this.pagination.total,
@@ -102,7 +105,7 @@ const LVApplications = {
       const a = data.application;
       const risk = data.risk_assessment;
       const faceUrl = a.has_face_photo
-        ? `/api/borrowers/${a.borrower_id}/face-photo?token=${encodeURIComponent(LV.getToken())}`
+        ? `/api/borrowers/${a.borrower_id}/face-photo`
         : null;
       const faceMatchDetails = typeof a.face_match_details === 'object' && a.face_match_details
         ? a.face_match_details
@@ -129,7 +132,7 @@ const LVApplications = {
             </div>
           </div>
           <div class="flex gap-2 items-center" style="flex-wrap:wrap;">
-            ${a.has_face_photo ? `<button type="button" class="btn btn-outline btn-sm" id="appRunFaceMatchBtn" onclick="LVApplications.runFaceMatch(${a.borrower_id}, ${a.id})">Run Biometric Match</button>` : ''}
+            ${a.has_face_photo ? `<button type="button" class="btn btn-outline btn-sm" id="appRunFaceMatchBtn" data-app-face-match="${a.borrower_id}" data-app-id="${a.id}">Run Biometric Match</button>` : ''}
             ${LV.badge(a.status)}
           </div>
         </div>
@@ -262,9 +265,9 @@ const LVApplications = {
 
             <div class="flex gap-2 mt-4" style="flex-wrap:wrap;">
               <button type="submit" class="btn btn-success">Approve &amp; Send Money to Bank Account</button>
-              <button type="button" class="btn btn-outline" onclick="LVApplications.setStatus(${a.id}, 'Under Review')">Mark Under Review</button>
-              <button type="button" class="btn btn-warning" onclick="LVApplications.setStatus(${a.id}, 'Additional Information Required')">Request Docs</button>
-              <button type="button" class="btn btn-danger" onclick="LVApplications.setStatus(${a.id}, 'Rejected')">Reject</button>
+              <button type="button" class="btn btn-outline" data-app-status="Under Review">Mark Under Review</button>
+              <button type="button" class="btn btn-warning" data-app-status="Additional Information Required">Request Docs</button>
+              <button type="button" class="btn btn-danger" data-app-status="Rejected">Reject</button>
             </div>
           </form>
         ` : `
@@ -273,12 +276,26 @@ const LVApplications = {
             ${data.loan?.id ? `
               <div class="flex gap-2">
                 <a href="/admin/loans.html?loan=${data.loan.id}" class="btn btn-outline btn-sm">View Agreement &amp; Schedule</a>
-                <button type="button" class="btn btn-primary btn-sm" onclick="LV.downloadAuthenticatedFile('/loans/${data.loan.id}/agreement', 'GVN-Finance-Agreement-${LV.escapeHtml(data.loan.loan_code)}.pdf')">Download PDF Agreement</button>
+                <button type="button" class="btn btn-primary btn-sm" data-app-dl-agreement="${data.loan.id}" data-loan-code="${LV.escapeHtml(data.loan.loan_code)}">Download PDF Agreement</button>
               </div>
             ` : ''}
           </div>
         `}
       `;
+
+      body.querySelector('#appRunFaceMatchBtn')?.addEventListener('click', (e) => {
+        const bId = Number(e.currentTarget.getAttribute('data-app-face-match'));
+        const apId = Number(e.currentTarget.getAttribute('data-app-id'));
+        this.runFaceMatch(bId, apId);
+      });
+      body.querySelectorAll('[data-app-status]').forEach((btn) => {
+        btn.addEventListener('click', () => this.setStatus(a.id, btn.getAttribute('data-app-status')));
+      });
+      body.querySelector('[data-app-dl-agreement]')?.addEventListener('click', (e) => {
+        const lId = Number(e.currentTarget.getAttribute('data-app-dl-agreement'));
+        const code = e.currentTarget.getAttribute('data-loan-code') || 'loan';
+        LV.downloadAuthenticatedFile(`/loans/${lId}/agreement`, `GVN-Finance-Agreement-${code}.pdf`).catch((err) => LV.toast(err.message, 'error'));
+      });
 
       document.getElementById('approveLoanForm')?.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -513,10 +530,13 @@ const LVApplications = {
       ? this.queuedFiles.map((item, i) => `
           <div class="flex justify-between items-center" style="padding:8px 12px;border:1px solid var(--border);border-radius:8px;margin-top:8px;">
             <div><strong>${LV.escapeHtml(item.document_type.replace(/_/g, ' '))}</strong> — ${LV.escapeHtml(item.file.name)} (${Math.round(item.file.size / 1024)} KB)</div>
-            <button type="button" class="btn btn-ghost btn-sm text-danger" onclick="LVApplications.removeQueuedFile(${i})">Remove</button>
+            <button type="button" class="btn btn-ghost btn-sm text-danger" data-remove-queued="${i}">Remove</button>
           </div>
         `).join('')
       : '<div class="text-muted mt-2" style="font-size:12.5px;">No files queued yet. You can add ID proof, address proof, income proof, or collateral photos.</div>';
+    list.querySelectorAll('[data-remove-queued]').forEach((btn) => {
+      btn.addEventListener('click', () => this.removeQueuedFile(Number(btn.getAttribute('data-remove-queued'))));
+    });
   },
 
   removeQueuedFile(idx) {

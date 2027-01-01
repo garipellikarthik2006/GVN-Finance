@@ -153,7 +153,7 @@ const LVCalendar = {
               <a href="${LV.formatTelHref(r.borrower_mobile)}" class="btn btn-outline btn-sm" title="Call Borrower">
                 <i data-lucide="phone-call" width="14" height="14"></i> Call
               </a>
-              <button type="button" class="btn btn-navy btn-sm" onclick="LVCalendar.openReminderModal(${r.schedule_id})">
+              <button type="button" class="btn btn-navy btn-sm" data-cal-remind="${r.schedule_id}">
                 <i data-lucide="mail" width="14" height="14"></i> Send Mail
               </button>
               <a href="/admin/payments.html?loan=${r.loan_id}&schedule=${r.schedule_id}&amount=${dueAmt}" class="btn btn-primary btn-sm">Collect</a>
@@ -162,6 +162,9 @@ const LVCalendar = {
         </tr>
       `;
     }).join('');
+    bodyEl.querySelectorAll('[data-cal-remind]').forEach((btn) => {
+      btn.addEventListener('click', () => this.openReminderModal(Number(btn.getAttribute('data-cal-remind'))));
+    });
     if (window.lucide) window.lucide.createIcons();
   },
 
@@ -197,7 +200,7 @@ const LVCalendar = {
           <i data-lucide="phone-call" width="15" height="15"></i> Call Borrower
         </a>
         ${canRemind ? `
-          <button type="button" class="btn btn-navy" onclick="LVCalendar.openReminderModal(${p.schedule_id})">
+          <button type="button" class="btn btn-navy" id="calModalRemindBtn" data-cal-remind="${p.schedule_id}">
             <i data-lucide="mail" width="15" height="15"></i> Send Reminder Email
           </button>
         ` : ''}
@@ -207,6 +210,9 @@ const LVCalendar = {
         <a href="/admin/loans.html?loan=${p.loan_id}" class="btn btn-ghost">View Loan</a>
       </div>
     `;
+    body.querySelector('#calModalRemindBtn')?.addEventListener('click', (e) => {
+      this.openReminderModal(Number(e.currentTarget.getAttribute('data-cal-remind')));
+    });
     if (window.lucide) window.lucide.createIcons();
     modal.classList.add('open');
   },

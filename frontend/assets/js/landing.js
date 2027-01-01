@@ -131,7 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
     localStorage.setItem('lv_prefill_loan', JSON.stringify(prefill));
 
     const user = LV.getUser();
-    if (user && LV.getToken() && user.role === 'borrower') {
+    if (user && user.role === 'borrower') {
       window.location.href = '/borrower/apply-loan.html?prefill=1';
     } else {
       window.location.href = '/register.html?intent=apply';

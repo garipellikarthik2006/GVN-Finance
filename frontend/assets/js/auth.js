@@ -19,11 +19,19 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch { /* ignore */ }
   }
 
-  // If already logged in on login/register pages, redirect appropriately
+  // If already logged in on login/register pages, redirect appropriately (verify cookie session first)
   const existingUser = LV.getUser();
-  if (existingUser && LV.getToken() && (location.pathname.endsWith('/login.html') || location.pathname.endsWith('/register.html'))) {
-    window.location.href = existingUser.role === 'admin' ? '/admin/dashboard.html' : '/borrower/dashboard.html';
-    return;
+  if (existingUser && (location.pathname.endsWith('/login.html') || location.pathname.endsWith('/register.html'))) {
+    LV.request('/auth/me')
+      .then((me) => {
+        if (me?.user) {
+          LV.setSession(null, me.user);
+          window.location.href = me.user.role === 'admin' ? '/admin/dashboard.html' : '/borrower/dashboard.html';
+        }
+      })
+      .catch(() => {
+        LV.clearSession();
+      });
   }
 
   // Login Role Tabs (Separate experiences for Borrower vs Lender)
@@ -82,7 +90,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Lender Login Submit
+  // Lender Login Submit (supports TOTP 2FA challenge step)
+  const lender2faForm = document.getElementById('lender2faForm');
+  let pending2faToken = '';
+
   lenderForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const ok = LVValidator.validateRequired(lenderForm, {
@@ -102,7 +113,19 @@ document.addEventListener('DOMContentLoaded', () => {
           password: lenderForm.password.value,
         }),
       });
-      LV.setSession(data.token, data.user);
+      if (data.requires_2fa && data.challenge_token) {
+        pending2faToken = data.challenge_token;
+        lenderForm.classList.add('hidden');
+        lender2faForm?.classList.remove('hidden');
+        const info = document.getElementById('lender2faEmailInfo');
+        if (info) info.textContent = `Enter the 6-digit code from your authenticator app (or a recovery code) for ${data.email_masked || 'your admin account'}.`;
+        document.getElementById('lender2faCodeInput')?.focus();
+        LV.toast('Two-factor authentication required.', 'info');
+        btn.disabled = false;
+        btn.textContent = 'Sign In to Lender Console';
+        return;
+      }
+      LV.setSession(null, data.user);
       LV.toast('Authorized Lender session started.', 'success');
       window.location.href = '/admin/dashboard.html';
     } catch (err) {
@@ -110,6 +133,42 @@ document.addEventListener('DOMContentLoaded', () => {
       btn.disabled = false;
       btn.textContent = 'Sign In to Lender Console';
     }
+  });
+
+  lender2faForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = String(document.getElementById('lender2faCodeInput')?.value || '').trim();
+    if (!pending2faToken || !code) {
+      LV.toast('Please enter your 6-digit authenticator code or recovery code.', 'warning');
+      return;
+    }
+    const btn = lender2faForm.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    btn.textContent = 'Verifying 2FA...';
+    try {
+      const data = await LV.request('/auth/login/lender/verify-2fa', {
+        method: 'POST',
+        body: JSON.stringify({ challenge_token: pending2faToken, code }),
+      });
+      pending2faToken = '';
+      LV.setSession(null, data.user);
+      if (data.two_factor_method === 'recovery_code') {
+        LV.toast(`Signed in with recovery code (${data.recovery_codes_remaining} remaining).`, 'warning');
+      } else {
+        LV.toast('2FA verified! Authorized Lender session started.', 'success');
+      }
+      window.location.href = '/admin/dashboard.html';
+    } catch (err) {
+      LV.toast(err.message, 'error');
+      btn.disabled = false;
+      btn.textContent = 'Verify & Sign In';
+    }
+  });
+
+  document.getElementById('lender2faBackBtn')?.addEventListener('click', () => {
+    pending2faToken = '';
+    lender2faForm?.classList.add('hidden');
+    lenderForm?.classList.remove('hidden');
   });
 
   // Initialize live face scanner on registration page

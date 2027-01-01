@@ -4,6 +4,7 @@ const { generateApplicationCode } = require('../utils/generateLoanId');
 const { logAudit } = require('../utils/auditLogger');
 const notificationService = require('../services/notificationService');
 const riskService = require('../services/riskService');
+const { encryptField, decryptBorrowerRow, blindIndex, normalizeIdentifierForHash } = require('../utils/cryptoVault');
 const {
   sanitizeString,
   requireFields,
@@ -81,6 +82,9 @@ const createApplication = asyncHandler(async (req, res) => {
     // Optionally update borrower personal info from Step 1
     if (req.body.personal_info && typeof req.body.personal_info === 'object') {
       const p = req.body.personal_info;
+      const cleanBank = p.bank_account_number ? sanitizeString(p.bank_account_number, 40).replace(/\s+/g, '') : null;
+      const cleanBankHash = cleanBank ? blindIndex(normalizeIdentifierForHash('bank_account', cleanBank), 'bank_account') : null;
+      const cleanUpi = p.upi_id ? sanitizeString(p.upi_id, 120) : null;
       await conn.execute(
         `UPDATE borrowers SET
           residential_address = COALESCE(?, residential_address),
@@ -88,6 +92,7 @@ const createApplication = asyncHandler(async (req, res) => {
           monthly_income = COALESCE(?, monthly_income),
           bank_account_holder = COALESCE(?, bank_account_holder),
           bank_account_number = COALESCE(?, bank_account_number),
+          bank_account_hash = COALESCE(?, bank_account_hash),
           bank_ifsc = COALESCE(?, bank_ifsc),
           bank_name = COALESCE(?, bank_name),
           upi_id = COALESCE(?, upi_id)
@@ -97,10 +102,11 @@ const createApplication = asyncHandler(async (req, res) => {
           p.occupation ? sanitizeString(p.occupation, 120) : null,
           p.monthly_income !== undefined ? Number(p.monthly_income) : null,
           p.bank_account_holder ? sanitizeString(p.bank_account_holder, 140) : null,
-          p.bank_account_number ? sanitizeString(p.bank_account_number, 40).replace(/\s+/g, '') : null,
+          cleanBank ? encryptField(cleanBank) : null,
+          cleanBankHash,
           p.bank_ifsc ? sanitizeString(p.bank_ifsc, 20).toUpperCase() : null,
           p.bank_name ? sanitizeString(p.bank_name, 120) : null,
-          p.upi_id ? sanitizeString(p.upi_id, 120) : null,
+          cleanUpi ? encryptField(cleanUpi) : null,
           borrowerId,
         ]
       );
@@ -265,7 +271,7 @@ const getApplicationById = asyncHandler(async (req, res) => {
   );
 
   if (rows.length === 0) throw new AppError('Loan application not found.', 404);
-  const application = rows[0];
+  const application = decryptBorrowerRow(rows[0]);
 
   if (req.user.role === 'borrower' && application.borrower_id !== req.user.id) {
     throw new AppError('Access denied.', 403);

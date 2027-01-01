@@ -1,5 +1,7 @@
 const { query } = require('../config/database');
 const { maskIdNumber, maskAccountNumber } = require('../utils/securityConfig');
+const { decryptBorrowerRow, blindIndex } = require('../utils/cryptoVault');
+const { normalizeIdNumber } = require('../utils/securityConfig');
 
 async function findById(id) {
   const rows = await query(
@@ -14,12 +16,12 @@ async function findById(id) {
      FROM borrowers WHERE id = ? LIMIT 1`,
     [id]
   );
-  return rows[0] || null;
+  return rows[0] ? decryptBorrowerRow(rows[0]) : null;
 }
 
 async function findByEmail(email) {
   const rows = await query('SELECT * FROM borrowers WHERE email = ? LIMIT 1', [email.toLowerCase()]);
-  return rows[0] || null;
+  return rows[0] ? decryptBorrowerRow(rows[0]) : null;
 }
 
 async function findAllWithSummary({ search = '', status = '', sortBy = 'created_at', sortDir = 'DESC', limit = 50, offset = 0 } = {}) {
@@ -27,9 +29,17 @@ async function findAllWithSummary({ search = '', status = '', sortBy = 'created_
   const params = [];
 
   if (search) {
-    where.push('(b.full_name LIKE ? OR b.mobile LIKE ? OR b.email LIKE ? OR b.borrower_code LIKE ?)');
-    const like = `%${search}%`;
-    params.push(like, like, like, like);
+    const normSearchId = normalizeIdNumber(search);
+    const searchIdHash = normSearchId.length >= 8 ? blindIndex(normSearchId, 'id_number') : null;
+    if (searchIdHash) {
+      where.push('(b.full_name LIKE ? OR b.mobile LIKE ? OR b.email LIKE ? OR b.borrower_code LIKE ? OR b.id_number_hash = ?)');
+      const like = `%${search}%`;
+      params.push(like, like, like, like, searchIdHash);
+    } else {
+      where.push('(b.full_name LIKE ? OR b.mobile LIKE ? OR b.email LIKE ? OR b.borrower_code LIKE ?)');
+      const like = `%${search}%`;
+      params.push(like, like, like, like);
+    }
   }
   if (status) {
     where.push('b.status = ?');
@@ -75,12 +85,15 @@ async function findAllWithSummary({ search = '', status = '', sortBy = 'created_
     params
   );
 
-  // Mask sensitive government ID numbers in bulk list views to minimize PII exposure
-  const maskedRows = rows.map((r) => ({
-    ...r,
-    id_number: maskIdNumber(r.id_number),
-    bank_account_number: r.bank_account_number ? maskAccountNumber(r.bank_account_number) : undefined,
-  }));
+  // Decrypt before masking so ciphertext never leaks in list views
+  const maskedRows = rows.map((r) => {
+    const plain = decryptBorrowerRow(r);
+    return {
+      ...plain,
+      id_number: maskIdNumber(plain.id_number),
+      bank_account_number: plain.bank_account_number ? maskAccountNumber(plain.bank_account_number) : undefined,
+    };
+  });
 
   return { rows: maskedRows, total: Number(countRows[0]?.total || 0) };
 }

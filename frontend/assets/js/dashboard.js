@@ -145,13 +145,23 @@ const LVDashboard = {
                   ? `<a href="/admin/payments.html?loan=${r.loan_id}&schedule=${r.schedule_id}&amount=${amt}" class="btn btn-primary btn-sm">Collect</a>`
                   : ''}
                 ${r.payment_status !== 'Paid' && r.active_autopay_code && Number(amt) <= Number(r.active_autopay_limit || 0)
-                  ? `<button type="button" class="btn btn-success btn-sm" onclick="LVDashboard.debitAutoPay(${r.loan_id}, ${r.schedule_id}, ${amt}, '${LV.escapeHtml(r.borrower_name)}')" title="Debit via AutoPay mandate ${LV.escapeHtml(r.active_autopay_code)}">AutoPay</button>`
+                  ? `<button type="button" class="btn btn-success btn-sm" data-dash-autopay data-loan-id="${r.loan_id}" data-schedule-id="${r.schedule_id}" data-amount="${amt}" data-borrower-name="${LV.escapeHtml(r.borrower_name)}" title="Debit via AutoPay mandate ${LV.escapeHtml(r.active_autopay_code)}">AutoPay</button>`
                   : ''}
               </div>
             </td>
           </tr>
         `;
       }).join('');
+      bodyEl.querySelectorAll('[data-dash-autopay]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.debitAutoPay(
+            Number(btn.getAttribute('data-loan-id')),
+            Number(btn.getAttribute('data-schedule-id')),
+            Number(btn.getAttribute('data-amount')),
+            btn.getAttribute('data-borrower-name') || 'Borrower'
+          );
+        });
+      });
       if (window.lucide) window.lucide.createIcons();
     };
 
@@ -547,14 +557,24 @@ const LVDashboard = {
                 <td class="font-mono text-strong">${LV.formatINR(s.remaining_due)}</td>
                 <td>${LV.badge(s.status)}</td>
                 <td>
-                  <button type="button" class="btn btn-primary btn-sm"
-                    onclick="LVOnlinePay.openCheckout({ loanId: ${s.loan_id}, scheduleId: ${s.id}, amount: ${s.remaining_due}, loanCode: '${LV.escapeHtml(s.loan_code)}', onSuccess: () => LVDashboard.loadBorrowerData() })">
+                  <button type="button" class="btn btn-primary btn-sm" data-dash-pay-online data-loan-id="${s.loan_id}" data-schedule-id="${s.id}" data-amount="${s.remaining_due}" data-loan-code="${LV.escapeHtml(s.loan_code)}">
                     Pay Online
                   </button>
                 </td>
               </tr>
             `).join('')
           : '<tr><td colspan="6" style="text-align:center;padding:24px;" class="text-muted">No upcoming schedules.</td></tr>';
+        schBody.querySelectorAll('[data-dash-pay-online]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            LVOnlinePay.openCheckout({
+              loanId: Number(btn.getAttribute('data-loan-id')),
+              scheduleId: Number(btn.getAttribute('data-schedule-id')),
+              amount: Number(btn.getAttribute('data-amount')),
+              loanCode: btn.getAttribute('data-loan-code') || '',
+              onSuccess: () => this.loadBorrowerData(),
+            });
+          });
+        });
       }
 
       if (window.lucide) window.lucide.createIcons();

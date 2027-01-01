@@ -81,7 +81,7 @@
         const me = await LV.request('/auth/me');
         const u = me.user;
         if (u.has_face_photo) {
-          scanner.setExistingPhoto(`/api/borrowers/${u.id}/face-photo?token=${encodeURIComponent(LV.getToken())}&t=${Date.now()}`);
+          scanner.setExistingPhoto(`/api/borrowers/${u.id}/face-photo?t=${Date.now()}`);
         }
         document.getElementById('profileBorrowerCode').textContent = `${u.borrower_code} • ${u.email}`;
         form.full_name.value = u.full_name || '';

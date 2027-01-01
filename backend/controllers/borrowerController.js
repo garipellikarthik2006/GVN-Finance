@@ -7,6 +7,8 @@ const { runHeavyJob } = require('../services/heavyJobRunner');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
 const { logAudit } = require('../utils/auditLogger');
 const { isPathInsideDir, normalizeIdNumber, getClientIp, isLoopbackIp, maskIdNumber } = require('../utils/securityConfig');
+const { encryptField, decryptBorrowerRow, blindIndex, normalizeIdentifierForHash } = require('../utils/cryptoVault');
+const { blacklistBorrowerIdentifiers } = require('../services/blacklistService');
 const { verifyUploadedFileSignature, PRIVATE_UPLOAD_DIR } = require('../middleware/uploadMiddleware');
 const securityService = require('../services/securityService');
 const { sanitizeString, isValidPhone, normalizePhone, validateIdNumber, assertNonNegativeNumber } = require('../utils/validator');
@@ -123,9 +125,10 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
         throw new AppError(idCheck.message, 400);
       }
       normalizedNewId = idCheck.normalized || candidateNorm;
+      const newIdHash = blindIndex(normalizedNewId, 'id_number');
       const dupRows = await query(
-        "SELECT id FROM borrowers WHERE UPPER(REPLACE(REPLACE(REPLACE(id_number, ' ', ''), '-', ''), '_', '')) = ? AND id != ? LIMIT 1",
-        [normalizedNewId, borrowerId]
+        "SELECT id FROM borrowers WHERE (id_number_hash = ? OR UPPER(REPLACE(REPLACE(REPLACE(id_number, ' ', ''), '-', ''), '_', '')) = ?) AND id != ? LIMIT 1",
+        [newIdHash, normalizedNewId, borrowerId]
       );
       if (dupRows.length > 0) {
         securityService.logSecurityEvent({
@@ -142,6 +145,13 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
     }
   }
 
+  const cleanEcPhone = emergency_contact_phone ? normalizePhone(emergency_contact_phone) : null;
+  const hasBankUpdate = bank_account_number !== undefined;
+  const cleanBank = hasBankUpdate ? (sanitizeString(bank_account_number, 40).replace(/\s+/g, '') || null) : null;
+  const cleanBankHash = cleanBank ? blindIndex(normalizeIdentifierForHash('bank_account', cleanBank), 'bank_account') : null;
+  const cleanUpi = upi_id !== undefined ? (sanitizeString(upi_id, 120) || null) : null;
+  const newIdHashVal = normalizedNewId ? blindIndex(normalizedNewId, 'id_number') : null;
+
   await query(
     `UPDATE borrowers SET
       full_name = COALESCE(?, full_name),
@@ -152,11 +162,13 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
       monthly_income = COALESCE(?, monthly_income),
       id_type = COALESCE(?, id_type),
       id_number = COALESCE(?, id_number),
+      id_number_hash = COALESCE(?, id_number_hash),
       emergency_contact_name = COALESCE(?, emergency_contact_name),
       emergency_contact_phone = COALESCE(?, emergency_contact_phone),
       emergency_contact_relation = COALESCE(?, emergency_contact_relation),
       bank_account_holder = COALESCE(?, bank_account_holder),
       bank_account_number = COALESCE(?, bank_account_number),
+      bank_account_hash = COALESCE(?, bank_account_hash),
       bank_ifsc = COALESCE(?, bank_ifsc),
       bank_name = COALESCE(?, bank_name),
       upi_id = COALESCE(?, upi_id),
@@ -173,15 +185,17 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
       occupation ? sanitizeString(occupation, 120) : null,
       incomeVal,
       id_type ? sanitizeString(id_type, 40) : null,
-      normalizedNewId,
+      normalizedNewId ? encryptField(normalizedNewId) : null,
+      newIdHashVal,
       emergency_contact_name ? sanitizeString(emergency_contact_name, 120) : null,
-      emergency_contact_phone ? normalizePhone(emergency_contact_phone) : null,
+      cleanEcPhone ? encryptField(cleanEcPhone) : null,
       emergency_contact_relation ? sanitizeString(emergency_contact_relation, 60) : null,
       bank_account_holder !== undefined ? (sanitizeString(bank_account_holder, 140) || null) : null,
-      bank_account_number !== undefined ? (sanitizeString(bank_account_number, 40).replace(/\s+/g, '') || null) : null,
+      cleanBank ? encryptField(cleanBank) : null,
+      cleanBankHash,
       bank_ifsc !== undefined ? (sanitizeString(bank_ifsc, 20).toUpperCase() || null) : null,
       bank_name !== undefined ? (sanitizeString(bank_name, 120) || null) : null,
-      upi_id !== undefined ? (sanitizeString(upi_id, 120) || null) : null,
+      cleanUpi ? encryptField(cleanUpi) : null,
       idChanged ? 1 : 0,
       idChanged ? 1 : 0,
       idChanged ? 1 : 0,
@@ -234,13 +248,22 @@ const updateBorrowerStatus = asyncHandler(async (req, res) => {
     [status, status, borrowerId]
   );
   if (status === 'blocked') {
+    let blacklistedCount = 0;
+    if (req.body?.blacklist) {
+      const blRes = await blacklistBorrowerIdentifiers(
+        existing,
+        sanitizeString(req.body.reason || 'Borrower account blocked by administrator', 500),
+        req.user.id
+      );
+      blacklistedCount = blRes.length;
+    }
     await securityService.logSecurityEvent({
       eventType: 'BORROWER_BLOCKED',
       severity: 'high',
       actorRole: 'admin',
       actorId: req.user.id,
       req,
-      details: { borrower_id: borrowerId, sessions_revoked: true },
+      details: { borrower_id: borrowerId, sessions_revoked: true, blacklisted_hashes: blacklistedCount },
     });
   }
   await logAudit({
@@ -488,12 +511,13 @@ const deleteBorrowerAccount = asyncHandler(async (req, res) => {
     throw new AppError('Please provide a reason (at least 5 characters) for removing this account.', 400);
   }
   const shouldBlockIp = Boolean(req.body?.block_ip);
+  const shouldBlacklist = req.body?.add_to_blacklist !== undefined ? Boolean(req.body.add_to_blacklist) : true;
 
   const rows = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [borrowerId]);
   if (rows.length === 0) {
     throw new AppError('Borrower account not found.', 404);
   }
-  const borrower = rows[0];
+  const borrower = decryptBorrowerRow(rows[0]);
 
   // Protect financial & audit integrity: cannot permanently erase borrowers with loans or transactions
   const [loanCountRows, txCountRows, docRows] = await Promise.all([
@@ -579,6 +603,16 @@ const deleteBorrowerAccount = asyncHandler(async (req, res) => {
     }
   }
 
+  // Optionally blacklist HMAC-SHA256 hashes (zero raw PII stored) to prevent re-registration
+  let blacklistedHashes = [];
+  if (shouldBlacklist) {
+    try {
+      blacklistedHashes = await blacklistBorrowerIdentifiers(borrower, reason, req.user.id);
+    } catch (err) {
+      console.warn('[Blacklist] Could not blacklist removed borrower:', err.message);
+    }
+  }
+
   // Optionally block associated IP addresses from re-registering
   const blockedIps = [];
   for (const ip of candidateIps) {
@@ -610,20 +644,22 @@ const deleteBorrowerAccount = asyncHandler(async (req, res) => {
       reason,
       files_removed: removedFiles,
       blocked_ips: blockedIps,
+      blacklisted_hashes: blacklistedHashes.length,
     },
   });
 
   res.json({
     success: true,
     message: blockedIps.length
-      ? `Removed fake account ${borrower.full_name} (${borrower.borrower_code}) and blocked IP: ${blockedIps.join(', ')}.`
-      : `Removed fake account ${borrower.full_name} (${borrower.borrower_code}).`,
+      ? `Removed fake account ${borrower.full_name} (${borrower.borrower_code}), blacklisted ${blacklistedHashes.length} identifier hash(es), and blocked IP: ${blockedIps.join(', ')}.`
+      : `Removed fake account ${borrower.full_name} (${borrower.borrower_code})${blacklistedHashes.length ? ` and blacklisted ${blacklistedHashes.length} identifier hash(es)` : ''}.`,
     deleted: {
       id: borrowerId,
       borrower_code: borrower.borrower_code,
       full_name: borrower.full_name,
       files_removed: removedFiles,
       blocked_ips: blockedIps,
+      blacklisted_hashes: blacklistedHashes.length,
     },
   });
 });

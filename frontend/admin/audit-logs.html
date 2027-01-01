@@ -405,11 +405,14 @@
             <td style="max-width:290px;">${formatDetailsPreview(detailsObj)}</td>
             <td class="font-mono" style="font-size:12px;">${LV.escapeHtml(r.ip_address || '—')}</td>
             <td>
-              <button type="button" class="btn btn-outline btn-sm" onclick="openAuditDetail(${r.id})">View</button>
+              <button type="button" class="btn btn-outline btn-sm" data-audit-detail="${r.id}">View</button>
             </td>
           </tr>
         `;
       }).join('');
+      tbody.querySelectorAll('[data-audit-detail]').forEach((btn) => {
+        btn.addEventListener('click', () => openAuditDetail(Number(btn.getAttribute('data-audit-detail'))));
+      });
     }
 
     function renderPagination() {

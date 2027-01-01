@@ -7,7 +7,8 @@ const LV = {
   API_BASE: '/api',
 
   getToken() {
-    return localStorage.getItem('lv_token') || '';
+    // Session JWT lives exclusively in HttpOnly cookie (lv_session); never readable by JS.
+    return '';
   },
 
   getUser() {
@@ -19,8 +20,9 @@ const LV = {
     }
   },
 
-  setSession(token, user) {
-    localStorage.setItem('lv_token', token);
+  setSession(_token, user) {
+    // Remove any legacy localStorage JWT from older versions
+    localStorage.removeItem('lv_token');
     localStorage.setItem('lv_user', JSON.stringify(user));
   },
 
@@ -30,9 +32,8 @@ const LV = {
   },
 
   requireAuth(expectedRole = null) {
-    const token = this.getToken();
     const user = this.getUser();
-    if (!token || !user) {
+    if (!user) {
       window.location.href = '/login.html';
       return null;
     }
@@ -44,14 +45,10 @@ const LV = {
   },
 
   async request(endpoint, options = {}) {
-    const token = this.getToken();
     const headers = { ...(options.headers || {}) };
 
     if (!(options.body instanceof FormData) && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
-    }
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
     }
 
     const isHeavyEndpoint = /\/(verify-aadhaar|documents\/upload|face-match|rescan)/.test(endpoint);
@@ -62,6 +59,7 @@ const LV = {
     let res;
     try {
       res = await fetch(`${this.API_BASE}${endpoint}`, {
+        credentials: 'include',
         ...options,
         headers,
         signal: controller.signal,
@@ -317,9 +315,8 @@ const LV = {
   },
 
   async downloadAuthenticatedFile(url, filename) {
-    const token = this.getToken();
     const res = await fetch(`${this.API_BASE}${url}`, {
-      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'include',
     });
     if (!res.ok) {
       const errText = await res.text();

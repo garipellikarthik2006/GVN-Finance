@@ -21,21 +21,32 @@ function startTestServer() {
 test('HTTP layer: serves frontend pages, protects private APIs with 401, and returns 404 JSON for unknown API routes', async () => {
   const { server, baseUrl } = await startTestServer();
   try {
-    // 1. Static frontend index.html & admin audit logs page
+    // 1. Static frontend index.html & admin audit logs page (verify strict nonce CSP)
     const indexRes = await fetch(`${baseUrl}/index.html`);
     assert.equal(indexRes.status, 200);
     assert.equal(indexRes.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
     const csp = indexRes.headers.get('content-security-policy') || '';
     assert.ok(csp.includes('https://checkout.razorpay.com'));
     assert.ok(csp.includes('form-action') && csp.includes('https://api.razorpay.com'));
+    assert.ok(csp.includes("script-src-attr 'none'"), `Expected script-src-attr 'none' in CSP: ${csp}`);
+    const scriptSrcDirective = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src '));
+    assert.ok(scriptSrcDirective && !scriptSrcDirective.includes("'unsafe-inline'"), `script-src must NOT contain 'unsafe-inline': ${scriptSrcDirective}`);
+    const nonceMatch = scriptSrcDirective.match(/'nonce-([^']+)'/);
+    assert.ok(nonceMatch, `script-src must include a cryptographic nonce: ${scriptSrcDirective}`);
     const indexHtml = await indexRes.text();
     assert.ok(indexHtml.includes('GVN Finance'));
+    assert.ok(indexHtml.includes(`nonce="${nonceMatch[1]}"`), 'Served HTML <script> tags must include the matching CSP nonce');
 
     const auditPageRes = await fetch(`${baseUrl}/admin/audit-logs.html`);
     assert.equal(auditPageRes.status, 200);
+    const auditCsp = auditPageRes.headers.get('content-security-policy') || '';
+    const auditNonceMatch = auditCsp.match(/'nonce-([^']+)'/);
+    assert.ok(auditNonceMatch);
+    assert.notEqual(auditNonceMatch[1], nonceMatch[1], 'CSP nonce must be unique per request');
     const auditHtml = await auditPageRes.text();
     assert.ok(auditHtml.includes('Audit Logs'));
     assert.ok(auditHtml.includes('/reports/audit-logs'));
+    assert.ok(auditHtml.includes(`nonce="${auditNonceMatch[1]}"`));
 
     for (const [pagePath, footerId] of [
       ['/admin/applications.html', 'appsPagination'],
@@ -60,8 +71,8 @@ test('HTTP layer: serves frontend pages, protects private APIs with 401, and ret
     const privRes = await fetch(`${baseUrl}/uploads/private/anything.pdf`);
     assert.equal(privRes.status, 404);
 
-    // 3. Protected routes require JWT (401 without token)
-    for (const path of ['/api/borrowers', '/api/loans', '/api/applications', '/api/payments/transactions', '/api/reminders', '/api/reports/dashboard', '/api/reports/audit-logs', '/api/security/overview', '/api/security/ips', '/api/security/events']) {
+    // 3. Protected routes require JWT (401 without token/cookie)
+    for (const path of ['/api/borrowers', '/api/loans', '/api/applications', '/api/payments/transactions', '/api/reminders', '/api/reports/dashboard', '/api/reports/audit-logs', '/api/security/overview', '/api/security/ips', '/api/security/events', '/api/security/blacklist', '/api/auth/2fa/status']) {
       const res = await fetch(`${baseUrl}${path}`);
       assert.equal(res.status, 401, `Expected 401 for unauthenticated ${path}`);
     }

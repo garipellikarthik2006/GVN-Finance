@@ -163,10 +163,13 @@
               <td class="font-mono"><div>Est: ${LV.formatINR(c.estimated_value)}</div><div class="text-strong">App: ${c.appraised_value ? LV.formatINR(c.appraised_value) : '—'}</div></td>
               <td>${LV.escapeHtml(c.loan_code || c.application_code || '—')}</td>
               <td>${LV.badge(c.inspection_status)}</td>
-              <td><button class="btn btn-outline btn-sm" onclick="openInspect(${c.id})">Inspect</button></td>
+              <td><button type="button" class="btn btn-outline btn-sm" data-col-inspect="${c.id}">Inspect</button></td>
             </tr>
           `;
         }).join('') : '<tr><td colspan="7" style="text-align:center;padding:28px;" class="text-muted">No collateral records found.</td></tr>';
+        tbody.querySelectorAll('[data-col-inspect]').forEach((btn) => {
+          btn.addEventListener('click', () => openInspect(Number(btn.getAttribute('data-col-inspect'))));
+        });
 
         LV.renderPagination('collateralPagination', {
           total: colPagination.total,
@@ -201,14 +204,13 @@
 
       const mediaEl = document.getElementById('inspectColMedia');
       const docs = Array.isArray(c.documents) ? c.documents : [];
-      const token = encodeURIComponent(LV.getToken());
       if (docs.length === 0) {
         mediaEl.innerHTML = `<div class="card text-muted" style="padding:14px;font-size:12.5px;border-style:dashed;">No asset photos or ownership documents attached for this collateral yet.</div>`;
       } else {
         mediaEl.innerHTML = `
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;">
             ${docs.map((d) => {
-              const url = `/api/documents/${d.id}/file?token=${token}`;
+              const url = `/api/documents/${d.id}/file`;
               const isImg = (d.mime_type || '').startsWith('image/');
               const preview = isImg
                 ? `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${LV.escapeHtml(d.original_filename)}" style="width:100%;height:130px;object-fit:cover;border-radius:8px;border:1px solid var(--border);display:block;" /></a>`
