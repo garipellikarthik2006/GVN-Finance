@@ -38,7 +38,7 @@
     "node-cron": "^3.0.3",
     "nodemailer": "^6.10.0",
     "pdf-parse": "^2.4.5",
-    "pdfkit": "^0.16.0",
+    "pdfkit": "^0.21.0",
     "qrcode": "^1.5.4",
     "tesseract.js": "^5.1.1"
   }
