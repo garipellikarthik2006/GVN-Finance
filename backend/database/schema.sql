@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS admins (
   totp_pending_secret_enc VARCHAR(255) NULL,
   totp_recovery_codes_json JSON NULL,
   totp_enabled_at DATETIME NULL,
+  payout_otp_hash VARCHAR(64) NULL,
+  payout_otp_expires_at DATETIME NULL,
   reset_token_hash VARCHAR(255) NULL,
   reset_token_expires_at DATETIME NULL,
   last_login_at DATETIME NULL,
@@ -84,6 +86,33 @@ CREATE TABLE IF NOT EXISTS borrowers (
   email_verified TINYINT(1) NOT NULL DEFAULT 0,
   aadhaar_verified TINYINT(1) NOT NULL DEFAULT 0,
   aadhaar_verified_at DATETIME NULL,
+  mobile_verified TINYINT(1) NOT NULL DEFAULT 0,
+  mobile_verified_at DATETIME NULL,
+  pan_number VARCHAR(255) NULL,
+  pan_hash VARCHAR(64) NULL,
+  pan_verified TINYINT(1) NOT NULL DEFAULT 0,
+  pan_verified_name VARCHAR(160) NULL,
+  pan_verified_at DATETIME NULL,
+  bank_verified TINYINT(1) NOT NULL DEFAULT 0,
+  bank_verified_name VARCHAR(160) NULL,
+  bank_name_match_score DECIMAL(5,2) NULL,
+  bank_verified_at DATETIME NULL,
+  bank_details_changed_at DATETIME NULL,
+  address_verified TINYINT(1) NOT NULL DEFAULT 0,
+  address_proof_doc_id INT UNSIGNED NULL,
+  emergency_contact_verified TINYINT(1) NOT NULL DEFAULT 0,
+  emergency_contact_verified_at DATETIME NULL,
+  liveness_verified TINYINT(1) NOT NULL DEFAULT 0,
+  liveness_details JSON NULL,
+  device_fingerprint VARCHAR(64) NULL,
+  credit_bureau_score SMALLINT UNSIGNED NULL,
+  credit_bureau_provider VARCHAR(40) NULL,
+  credit_bureau_status VARCHAR(40) NULL,
+  credit_bureau_checked_at DATETIME NULL,
+  credit_bureau_report_json JSON NULL,
+  offline_ekyc_verified TINYINT(1) NOT NULL DEFAULT 0,
+  offline_ekyc_provider VARCHAR(40) NULL,
+  offline_ekyc_details JSON NULL,
   reset_token_hash VARCHAR(255) NULL,
   reset_token_expires_at DATETIME NULL,
   last_login_at DATETIME NULL,
@@ -96,7 +125,9 @@ CREATE TABLE IF NOT EXISTS borrowers (
   KEY idx_borrowers_status (status),
   KEY idx_borrowers_name (full_name),
   KEY idx_borrowers_id_hash (id_number_hash),
-  KEY idx_borrowers_bank_hash (bank_account_hash)
+  KEY idx_borrowers_bank_hash (bank_account_hash),
+  KEY idx_borrowers_pan_hash (pan_hash),
+  KEY idx_borrowers_device_fp (device_fingerprint)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 3. LOAN APPLICATIONS
@@ -200,6 +231,12 @@ CREATE TABLE IF NOT EXISTS collaterals (
   details JSON NULL,
   photo_paths JSON NULL,
   inspection_status ENUM('Pending','Inspected','Verified','Rejected') NOT NULL DEFAULT 'Pending',
+  custody_locker_id VARCHAR(80) NULL,
+  seal_number VARCHAR(80) NULL,
+  lien_type ENUM('none','sealed_pouch','rto_form_34','original_deed_custody','hypothecation','other') NOT NULL DEFAULT 'none',
+  lien_reference VARCHAR(120) NULL,
+  custody_verified_at DATETIME NULL,
+  custody_notes VARCHAR(500) NULL,
   valuation_notes TEXT NULL,
   inspected_by INT UNSIGNED NULL,
   inspected_at DATETIME NULL,
@@ -244,6 +281,17 @@ CREATE TABLE IF NOT EXISTS loans (
   payout_status ENUM('Not Initiated','Initiated','Completed','Failed') NOT NULL DEFAULT 'Not Initiated',
   payout_gateway_ref VARCHAR(100) NULL,
   autopay_mandate_id INT UNSIGNED NULL,
+  ltv_ratio DECIMAL(6,2) NULL,
+  processing_fee DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  apr_percent DECIMAL(7,3) NULL,
+  late_penalty_rate DECIMAL(6,3) NOT NULL DEFAULT 2.000,
+  total_penalty_charged DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  esign_status ENUM('Not Initiated','Pending','Signed','Failed') NOT NULL DEFAULT 'Not Initiated',
+  esign_provider VARCHAR(40) NULL,
+  esign_ref VARCHAR(120) NULL,
+  estamp_serial VARCHAR(120) NULL,
+  esign_signed_at DATETIME NULL,
+  recovery_stage ENUM('none','pre_due_reminder','overdue_notice','late_penalty_applied','legal_demand_notice','guarantor_notice','escalated_arbitration') NOT NULL DEFAULT 'none',
   status ENUM('Pending Activation','Active','Overdue','Settled','Defaulted','Closed') NOT NULL DEFAULT 'Pending Activation',
   lender_notes TEXT NULL,
   approved_by INT UNSIGNED NULL,
@@ -572,4 +620,196 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   UNIQUE KEY uq_webhook_provider_event (provider, event_id),
   KEY idx_webhook_type (event_type),
   KEY idx_webhook_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 20. REFRESH TOKENS (Rotating HttpOnly refresh token families with reuse detection)
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  token_hash CHAR(64) NOT NULL,
+  family_id CHAR(36) NOT NULL,
+  user_role ENUM('admin','borrower') NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  replaced_by_hash CHAR(64) NULL,
+  revoked_at DATETIME NULL,
+  expires_at DATETIME NOT NULL,
+  ip_address VARCHAR(45) NULL,
+  user_agent VARCHAR(255) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_refresh_token_hash (token_hash),
+  KEY idx_refresh_family (family_id),
+  KEY idx_refresh_user (user_role, user_id),
+  KEY idx_refresh_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 21. OTP VERIFICATIONS (Mobile SMS, Reference Contact, Guarantor, Admin Payout 2FA)
+CREATE TABLE IF NOT EXISTS otp_verifications (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  purpose ENUM('mobile','emergency_contact','guarantor','payout_2fa') NOT NULL,
+  user_role ENUM('admin','borrower','guarantor') NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  target_value VARCHAR(160) NOT NULL,
+  otp_hash CHAR(64) NOT NULL,
+  attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  expires_at DATETIME NOT NULL,
+  verified_at DATETIME NULL,
+  status ENUM('Pending','Verified','Expired','Locked') NOT NULL DEFAULT 'Pending',
+  ip_address VARCHAR(45) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_otp_lookup (purpose, user_role, user_id, status),
+  KEY idx_otp_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 22. DEVICE ACTIVITY (Privacy-safe SHA-256 browser fingerprint velocity tracking)
+CREATE TABLE IF NOT EXISTS device_activity (
+  fingerprint_hash CHAR(64) NOT NULL,
+  request_count BIGINT UNSIGNED NOT NULL DEFAULT 1,
+  distinct_accounts_count INT UNSIGNED NOT NULL DEFAULT 0,
+  accounts_seen_json JSON NULL,
+  last_ip VARCHAR(45) NULL,
+  user_agent VARCHAR(255) NULL,
+  is_flagged TINYINT(1) NOT NULL DEFAULT 0,
+  first_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (fingerprint_hash),
+  KEY idx_dev_flagged (is_flagged, last_seen_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 23. LOAN GUARANTORS / CO-BORROWERS
+CREATE TABLE IF NOT EXISTS loan_guarantors (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  borrower_id INT UNSIGNED NOT NULL,
+  application_id INT UNSIGNED NULL,
+  loan_id INT UNSIGNED NULL,
+  full_name VARCHAR(140) NOT NULL,
+  relationship VARCHAR(60) NOT NULL,
+  mobile VARCHAR(24) NOT NULL,
+  email VARCHAR(160) NULL,
+  id_type ENUM('aadhaar','pan','passport','driving_license','voter_id','other') NOT NULL DEFAULT 'aadhaar',
+  id_number_enc VARCHAR(255) NOT NULL,
+  id_number_hash CHAR(64) NULL,
+  residential_address VARCHAR(500) NOT NULL,
+  monthly_income DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  mobile_verified TINYINT(1) NOT NULL DEFAULT 0,
+  kyc_status ENUM('Pending','Verified','Rejected') NOT NULL DEFAULT 'Pending',
+  esign_status ENUM('Not Initiated','Pending','Signed') NOT NULL DEFAULT 'Not Initiated',
+  notes VARCHAR(500) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_guarantors_borrower (borrower_id),
+  KEY idx_guarantors_loan (loan_id),
+  KEY idx_guarantors_app (application_id),
+  KEY idx_guarantors_id_hash (id_number_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 24. DISBURSEMENT APPROVALS (Maker-Checker & Payout 2FA audit trail)
+CREATE TABLE IF NOT EXISTS disbursement_approvals (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  loan_id INT UNSIGNED NULL,
+  application_id INT UNSIGNED NULL,
+  borrower_id INT UNSIGNED NOT NULL,
+  amount DECIMAL(15,2) NOT NULL,
+  maker_admin_id INT UNSIGNED NOT NULL,
+  checker_admin_id INT UNSIGNED NULL,
+  totp_verified TINYINT(1) NOT NULL DEFAULT 0,
+  otp_method VARCHAR(32) NULL,
+  ltv_ratio DECIMAL(6,2) NULL,
+  status ENUM('Pending','Approved','Rejected') NOT NULL DEFAULT 'Approved',
+  notes VARCHAR(500) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_disb_loan (loan_id),
+  KEY idx_disb_borrower (borrower_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 25. RECOVERY ACTIONS (Escalating lawful recovery workflow)
+CREATE TABLE IF NOT EXISTS recovery_actions (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  loan_id INT UNSIGNED NOT NULL,
+  borrower_id INT UNSIGNED NOT NULL,
+  schedule_id INT UNSIGNED NULL,
+  stage ENUM('pre_due_reminder','overdue_notice','late_penalty_applied','legal_demand_notice','guarantor_notice','escalated_arbitration') NOT NULL,
+  penalty_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  notice_reference VARCHAR(64) NULL,
+  delivery_channel VARCHAR(32) NULL,
+  notes TEXT NULL,
+  created_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_recovery_loan (loan_id),
+  KEY idx_recovery_stage (stage)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 26. IDEMPOTENCY KEYS (Prevent double-submission on payments & disbursements)
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  idempotency_key VARCHAR(120) NOT NULL,
+  actor_role VARCHAR(24) NOT NULL,
+  actor_id INT UNSIGNED NOT NULL,
+  route_path VARCHAR(160) NOT NULL,
+  request_hash CHAR(64) NOT NULL,
+  status_code SMALLINT UNSIGNED NOT NULL,
+  response_body JSON NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at DATETIME NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_idempotency (idempotency_key, actor_role, actor_id, route_path),
+  KEY idx_idem_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 27. USER CONSENTS (DPDP Act 2023 & Aadhaar Act immutable consent logs)
+CREATE TABLE IF NOT EXISTS user_consents (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_role ENUM('borrower','admin','anonymous') NOT NULL DEFAULT 'borrower',
+  user_id INT UNSIGNED NULL,
+  email VARCHAR(160) NULL,
+  consent_type ENUM('dpdp_privacy','aadhaar_ekyc','credit_bureau','terms_fair_practices','sms_email_alerts') NOT NULL,
+  policy_version VARCHAR(24) NOT NULL DEFAULT '2027-01',
+  accepted TINYINT(1) NOT NULL DEFAULT 1,
+  ip_address VARCHAR(45) NULL,
+  user_agent VARCHAR(255) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_consents_user (user_role, user_id),
+  KEY idx_consents_email (email),
+  KEY idx_consents_type (consent_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 28. GRIEVANCES (DPDP & RBI Fair Practices Grievance Officer ticket log)
+CREATE TABLE IF NOT EXISTS grievances (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  ticket_code VARCHAR(32) NOT NULL,
+  reporter_role ENUM('borrower','public','admin') NOT NULL DEFAULT 'public',
+  reporter_id INT UNSIGNED NULL,
+  full_name VARCHAR(140) NOT NULL,
+  email VARCHAR(160) NOT NULL,
+  mobile VARCHAR(24) NULL,
+  category ENUM('privacy_dpdp','aadhaar_kyc','interest_fees','recovery_conduct','payment_dispute','security_fraud','other') NOT NULL DEFAULT 'other',
+  description TEXT NOT NULL,
+  status ENUM('Open','In Progress','Resolved','Closed') NOT NULL DEFAULT 'Open',
+  resolution_notes TEXT NULL,
+  resolved_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_grievance_ticket (ticket_code),
+  KEY idx_grievance_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 29. DATA ERASURE REQUESTS (DPDP Act 2023 right-to-erasure & correction)
+CREATE TABLE IF NOT EXISTS data_erasure_requests (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  borrower_id INT UNSIGNED NOT NULL,
+  request_type ENUM('erasure','correction','export') NOT NULL DEFAULT 'erasure',
+  reason VARCHAR(500) NOT NULL,
+  status ENUM('Pending','Approved','Deferred_Legal_Retention','Rejected','Completed') NOT NULL DEFAULT 'Pending',
+  admin_notes VARCHAR(500) NULL,
+  reviewed_by INT UNSIGNED NULL,
+  reviewed_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_erasure_borrower (borrower_id),
+  KEY idx_erasure_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

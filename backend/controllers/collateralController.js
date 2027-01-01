@@ -176,7 +176,16 @@ const listCollateral = asyncHandler(async (req, res) => {
 // PUT /api/collateral/:id/inspect (Admin only)
 const inspectCollateral = asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
-  const { inspection_status, appraised_value, valuation_notes = '' } = req.body;
+  const {
+    inspection_status,
+    appraised_value,
+    valuation_notes = '',
+    custody_locker_id,
+    seal_number,
+    lien_type,
+    lien_reference,
+    custody_notes,
+  } = req.body;
   if (!['Pending', 'Inspected', 'Verified', 'Rejected'].includes(inspection_status)) {
     throw new AppError('Invalid inspection status.', 400);
   }
@@ -189,15 +198,37 @@ const inspectCollateral = asyncHandler(async (req, res) => {
     ? assertNonNegativeNumber(appraised_value, 'Appraised value')
     : col.appraised_value;
 
+  const allowedLiens = ['none', 'sealed_pouch', 'rto_form_34', 'original_deed_custody', 'hypothecation', 'other'];
+  const safeLien = lien_type && allowedLiens.includes(lien_type) ? lien_type : null;
+  const custodyUpdated = Boolean(custody_locker_id || seal_number || (safeLien && safeLien !== 'none') || lien_reference);
+
   await query(
     `UPDATE collaterals SET
        inspection_status = ?,
        appraised_value = ?,
        valuation_notes = ?,
+       custody_locker_id = COALESCE(?, custody_locker_id),
+       seal_number = COALESCE(?, seal_number),
+       lien_type = COALESCE(?, lien_type),
+       lien_reference = COALESCE(?, lien_reference),
+       custody_notes = COALESCE(?, custody_notes),
+       custody_verified_at = CASE WHEN ? = 1 THEN NOW() ELSE custody_verified_at END,
        inspected_by = ?,
        inspected_at = NOW()
      WHERE id = ?`,
-    [inspection_status, appraised, sanitizeString(valuation_notes, 1000), req.user.id, id]
+    [
+      inspection_status,
+      appraised,
+      sanitizeString(valuation_notes, 1000),
+      custody_locker_id !== undefined ? (sanitizeString(custody_locker_id, 80) || null) : null,
+      seal_number !== undefined ? (sanitizeString(seal_number, 80) || null) : null,
+      safeLien,
+      lien_reference !== undefined ? (sanitizeString(lien_reference, 120) || null) : null,
+      custody_notes !== undefined ? (sanitizeString(custody_notes, 500) || null) : null,
+      custodyUpdated ? 1 : 0,
+      req.user.id,
+      id,
+    ]
   );
 
   const verificationStatus =

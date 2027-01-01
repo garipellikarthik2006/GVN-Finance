@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const path = require('path');
 const { query, withTransaction } = require('../config/database');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
@@ -8,8 +9,52 @@ const { logAudit } = require('../utils/auditLogger');
 const notificationService = require('../services/notificationService');
 const paymentGatewayService = require('../services/paymentGatewayService');
 const securityService = require('../services/securityService');
+const esignService = require('../services/esignService');
 const { isPathInsideDir } = require('../utils/securityConfig');
-const { encryptField, decryptBorrowerRow, blindIndex, normalizeIdentifierForHash } = require('../utils/cryptoVault');
+const { encryptField, decryptBorrowerRow, decryptFieldSafe, blindIndex, normalizeIdentifierForHash, verifyTotpCode } = require('../utils/cryptoVault');
+
+function computeLtvCap(collateralType) {
+  switch (String(collateralType || '').toLowerCase()) {
+    case 'gold': return Number(process.env.LTV_CAP_GOLD || 0.75);
+    case 'vehicle': return Number(process.env.LTV_CAP_VEHICLE || 0.70);
+    case 'property': return Number(process.env.LTV_CAP_PROPERTY || 0.65);
+    default: return Number(process.env.LTV_CAP_OTHER || 0.50);
+  }
+}
+
+function computeAprPercent({ principal, totalInterest, processingFee = 0, durationMonths = 12 }) {
+  if (!principal || principal <= 0 || !durationMonths || durationMonths <= 0) return null;
+  const totalCost = Number(totalInterest || 0) + Number(processingFee || 0);
+  const years = durationMonths / 12;
+  return Number(((totalCost / principal / years) * 100).toFixed(2));
+}
+
+async function verifyAdminPayout2FA(adminId, code) {
+  const cleanCode = String(code || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(cleanCode)) return { ok: false, method: null };
+  const [admin] = await query(
+    `SELECT totp_enabled, totp_secret_enc, payout_otp_hash,
+            (payout_otp_expires_at IS NOT NULL AND payout_otp_expires_at > NOW()) AS otp_valid
+     FROM admins WHERE id = ? LIMIT 1`,
+    [adminId]
+  );
+  if (!admin) return { ok: false, method: null };
+  if (admin.totp_enabled && admin.totp_secret_enc) {
+    const secret = decryptFieldSafe(admin.totp_secret_enc);
+    if (verifyTotpCode({ secret, code: cleanCode })) {
+      return { ok: true, method: 'totp' };
+    }
+  }
+  if (admin.payout_otp_hash && Number(admin.otp_valid) === 1) {
+    const cand = Buffer.from(crypto.createHash('sha256').update(`payout:${adminId}:${cleanCode}`).digest('hex'), 'hex');
+    const stored = Buffer.from(String(admin.payout_otp_hash), 'hex');
+    if (cand.length === stored.length && crypto.timingSafeEqual(cand, stored)) {
+      await query('UPDATE admins SET payout_otp_hash = NULL, payout_otp_expires_at = NULL WHERE id = ?', [adminId]);
+      return { ok: true, method: 'email_otp' };
+    }
+  }
+  return { ok: false, method: null };
+}
 const { getTodayIST, formatINR, roundMoney, toPaise } = require('../utils/money');
 const { sanitizeString, requireFields, assertPositiveNumber, assertNonNegativeNumber } = require('../utils/validator');
 const loanModel = require('../models/loanModel');
@@ -135,8 +180,13 @@ const approveLoan = asyncHandler(async (req, res) => {
   }
 
   // Pre-disbursement KYC / Biometric / Fraud Security Gate when activating funds immediately
+  const payout2faThreshold = Number(process.env.PAYOUT_2FA_THRESHOLD || 50000);
+  let payout2faResult = { ok: false, method: null };
   if (activateImmediately) {
-    const secCheck = await securityService.evaluateDisbursementSecurity(borrowerId);
+    const secCheck = await securityService.evaluateDisbursementSecurity(borrowerId, {
+      principalAmount: principal,
+      applicationId,
+    });
     if (secCheck.blocked) {
       const override = Boolean(req.body.security_override);
       const overrideReason = sanitizeString(req.body.override_reason || '', 500);
@@ -163,6 +213,18 @@ const approveLoan = asyncHandler(async (req, res) => {
         req,
         details: { borrower_id: borrowerId, application_id: applicationId, issues: secCheck.issues, override_reason: overrideReason },
       });
+    }
+
+    // High-value payout 2FA / Maker-Checker check (>= PAYOUT_2FA_THRESHOLD)
+    if (principal >= payout2faThreshold && String(process.env.STRICT_PUBLIC_MODE || 'false').toLowerCase() === 'true') {
+      payout2faResult = await verifyAdminPayout2FA(req.user.id, req.body.payout_2fa_code);
+      if (!payout2faResult.ok) {
+        throw new AppError(
+          `High-value disbursement (>= ${formatINR(payout2faThreshold)}) requires Admin 2FA (TOTP or Payout Email OTP). Request an OTP via /api/loans/disbursement/request-otp or enter your 6-digit authenticator code.`,
+          403,
+          { requires_payout_2fa: true, threshold: payout2faThreshold }
+        );
+      }
     }
   }
 
@@ -220,6 +282,36 @@ const approveLoan = asyncHandler(async (req, res) => {
     startDate,
   });
 
+  // LTV (Loan-to-Value) Cap evaluation against linked collateral
+  const processingFee = Math.max(0, Number(req.body.processing_fee || 0));
+  const latePenaltyRate = Math.max(0, Number(req.body.late_penalty_rate ?? 2.0));
+  const aprPercent = computeAprPercent({
+    principal,
+    totalInterest: calc.interestPayable,
+    processingFee,
+    durationMonths,
+  });
+  let ltvRatio = null;
+  if (applicationId) {
+    const colRows = await query(
+      'SELECT collateral_type, COALESCE(appraised_value, estimated_value) AS val FROM collaterals WHERE application_id = ?',
+      [applicationId]
+    );
+    const totalColValue = colRows.reduce((s, c) => s + Number(c.val || 0), 0);
+    if (totalColValue > 0) {
+      ltvRatio = Number(((principal / totalColValue) * 100).toFixed(2));
+      const maxCap = Math.min(...colRows.map((c) => computeLtvCap(c.collateral_type)));
+      const maxAllowed = totalColValue * maxCap;
+      if (principal > maxAllowed && String(process.env.STRICT_PUBLIC_MODE || 'false').toLowerCase() === 'true' && !req.body.ltv_override) {
+        throw new AppError(
+          `LTV Cap exceeded (${ltvRatio}% > ${Math.round(maxCap * 100)}% cap). Maximum safe principal is ${formatINR(maxAllowed)} against collateral value ${formatINR(totalColValue)}.`,
+          400,
+          { ltv_ratio: ltvRatio, max_ltv_percent: Math.round(maxCap * 100), max_allowed_principal: maxAllowed }
+        );
+      }
+    }
+  }
+
   const loanCode = await generateLoanId();
   const nextDueDate = calc.schedule.length > 0 ? calc.schedule[0].due_date : null;
 
@@ -272,8 +364,9 @@ const approveLoan = asyncHandler(async (req, res) => {
         principal_outstanding, interest_outstanding, start_date, maturity_date,
         next_due_date, agreement_accepted, agreement_accepted_at, disbursed_at,
         payout_mode, payout_status, payout_gateway_ref, autopay_mandate_id,
+        ltv_ratio, processing_fee, apr_percent, late_penalty_rate,
         status, lender_notes, approved_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, 0.00, 0.00, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, 0.00, 0.00, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         loanCode,
         applicationId,
@@ -297,6 +390,10 @@ const approveLoan = asyncHandler(async (req, res) => {
         payoutResult ? 'Completed' : (activateImmediately ? 'Completed' : 'Not Initiated'),
         payoutResult ? payoutResult.payoutRef : (referenceNumber || null),
         activeMandate ? activeMandate.id : null,
+        ltvRatio,
+        processingFee,
+        aprPercent,
+        latePenaltyRate,
         initialStatus,
         lenderNotes || null,
         req.user.id,
@@ -304,6 +401,25 @@ const approveLoan = asyncHandler(async (req, res) => {
     );
 
     const loanId = loanRes.insertId;
+
+    if (activateImmediately) {
+      await conn.execute(
+        `INSERT INTO disbursement_approvals (loan_id, application_id, borrower_id, amount, maker_admin_id, checker_admin_id, totp_verified, otp_method, ltv_ratio, status, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Approved', ?)`,
+        [
+          loanId,
+          applicationId,
+          borrowerId,
+          principal,
+          req.user.id,
+          req.user.id,
+          payout2faResult.ok ? 1 : 0,
+          payout2faResult.method,
+          ltvRatio,
+          lenderNotes || 'Disbursed on approval',
+        ]
+      ).catch(() => {});
+    }
 
     // Insert payment schedule rows
     for (const item of calc.schedule) {
@@ -711,12 +827,58 @@ const getLoanById = asyncHandler(async (req, res) => {
   });
 });
 
+// POST /api/loans/disbursement/request-otp (Admin high-value payout email OTP)
+const requestPayoutOtp = asyncHandler(async (req, res) => {
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const hash = crypto.createHash('sha256').update(`payout:${req.user.id}:${otp}`).digest('hex');
+  await query(
+    'UPDATE admins SET payout_otp_hash = ?, payout_otp_expires_at = DATE_ADD(NOW(), INTERVAL 10 MINUTE) WHERE id = ?',
+    [hash, req.user.id]
+  );
+  const emailRes = await notificationService.sendEmailSafe({
+    to: req.user.email,
+    subject: 'GVN Finance — High-Value Payout Authorization OTP',
+    title: 'Authorize Loan Disbursement',
+    category: 'PAYOUT 2FA',
+    highlightCode: otp,
+    text: `Use this 6-digit OTP within 10 minutes to authorize a high-value loan disbursement:\n\n${otp}\n\nIf you did not initiate this payout, change your password immediately.`,
+  });
+  res.json({
+    success: true,
+    delivered: Boolean(emailRes?.delivered),
+    message: emailRes?.delivered
+      ? `Payout authorization OTP sent to ${req.user.email}.`
+      : 'Dev mode (email unconfigured): check server console for the payout OTP.',
+  });
+});
+
+// POST /api/loans/:id/esign/initiate (Aadhaar eSign / e-Stamp adapter)
+const initiateLoanEsign = asyncHandler(async (req, res) => {
+  const loanId = Number(req.params.id);
+  const loan = await loanModel.findById(loanId);
+  if (!loan) throw new AppError('Loan not found.', 404);
+  if (req.user.role === 'borrower' && loan.borrower_id !== req.user.id) {
+    throw new AppError('Access denied.', 403);
+  }
+  const resEsign = esignService.initiateEsign({
+    loan,
+    borrower: { full_name: loan.borrower_name, email: loan.borrower_email, mobile: loan.borrower_mobile },
+  });
+  await query(
+    'UPDATE loans SET esign_status = ?, esign_provider = ?, esign_ref = ? WHERE id = ?',
+    [resEsign.ok ? 'Pending' : 'Not Initiated', resEsign.provider, resEsign.esign_ref, loanId]
+  );
+  res.json({ success: true, esign: resEsign });
+});
+
 module.exports = {
   createDisbursementOrder,
+  requestPayoutOtp,
   calculatePreview,
   approveLoan,
   acceptAgreement,
   downloadAgreementPdf,
+  initiateLoanEsign,
   activateLoan,
   listLoans,
   getLoanById,

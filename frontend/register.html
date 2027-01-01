@@ -135,6 +135,21 @@
             </div>
           </div>
 
+          <div class="card mt-4" style="padding:12px 14px;background:var(--surface-alt);font-size:12.5px;display:grid;gap:8px;">
+            <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;">
+              <input type="checkbox" name="consent_dpdp" id="consentDpdpChk" required />
+              <span>I consent to GVN Finance processing my personal &amp; financial data under the <a href="/privacy.html" target="_blank">Privacy Policy (DPDP Act 2023)</a>.</span>
+            </label>
+            <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;">
+              <input type="checkbox" name="consent_aadhaar" id="consentAadhaarChk" required />
+              <span>I voluntarily submit my Aadhaar card/selfie solely for KYC identity verification and anti-fraud checks.</span>
+            </label>
+            <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;">
+              <input type="checkbox" name="consent_terms" id="consentTermsChk" required />
+              <span>I accept the <a href="/terms.html" target="_blank">Terms of Service, Fair Practices Code &amp; APR Disclosures</a>. Grievance Officer: <a href="/grievance.html" target="_blank">Contact</a>.</span>
+            </label>
+          </div>
+
           <div id="aadhaarVerifyReport" class="card hidden mt-4" style="padding:14px 16px;"></div>
 
           <button type="submit" id="regVerifyAadhaarBtn" class="btn btn-primary btn-lg mt-4" style="width:100%;">
@@ -164,6 +179,7 @@
     </main>
   </div>
 
+  <script src="/assets/js/deviceFingerprint.js"></script>
   <script src="/assets/js/api.js"></script>
   <script src="/assets/js/validation.js"></script>
   <script src="/assets/js/faceScanner.js"></script>

@@ -269,8 +269,77 @@ async function logSecurityEvent({
         details ? JSON.stringify(details) : null,
       ]
     );
+    // Fire real-time admin alert asynchronously on critical/security-alert events
+    try {
+      const securityAlertService = require('./securityAlertService');
+      securityAlertService.dispatchSecurityAlert({
+        eventType,
+        severity: safeSeverity,
+        actorRole: safeRole,
+        identifier,
+        ipAddress: ip,
+        details,
+      }).catch(() => {});
+    } catch { /* ignore */ }
   } catch (err) {
     logDbWarnOnce('logSecurityEvent', err);
+  }
+}
+
+async function trackDeviceFingerprint({ fingerprint, accountKey = null, req = null }) {
+  const cleanFp = String(fingerprint || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '').slice(0, 64);
+  if (cleanFp.length < 16) return { flagged: false, count: 0 };
+
+  const ip = getClientIp(req);
+  const ua = req ? String(req.headers?.['user-agent'] || '').slice(0, 255) : null;
+  const maxAccounts = Math.max(1, Number(process.env.DEVICE_MAX_ACCOUNTS_30D || 2));
+
+  try {
+    const rows = await query('SELECT distinct_accounts_count, accounts_seen_json FROM device_activity WHERE fingerprint_hash = ? LIMIT 1', [cleanFp]);
+    let seen = [];
+    if (rows.length > 0 && rows[0].accounts_seen_json) {
+      try {
+        seen = typeof rows[0].accounts_seen_json === 'string'
+          ? JSON.parse(rows[0].accounts_seen_json)
+          : rows[0].accounts_seen_json;
+      } catch { seen = []; }
+    }
+    if (!Array.isArray(seen)) seen = [];
+    const keyHash = accountKey
+      ? require('crypto').createHash('sha256').update(String(accountKey).toLowerCase()).digest('hex').slice(0, 16)
+      : null;
+    if (keyHash && !seen.includes(keyHash)) seen.push(keyHash);
+    if (seen.length > 50) seen = seen.slice(-50);
+
+    const flagged = seen.length > maxAccounts ? 1 : 0;
+    await query(
+      `INSERT INTO device_activity (fingerprint_hash, request_count, distinct_accounts_count, accounts_seen_json, last_ip, user_agent, is_flagged)
+       VALUES (?, 1, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         request_count = request_count + 1,
+         distinct_accounts_count = VALUES(distinct_accounts_count),
+         accounts_seen_json = VALUES(accounts_seen_json),
+         last_ip = COALESCE(VALUES(last_ip), last_ip),
+         user_agent = COALESCE(VALUES(user_agent), user_agent),
+         is_flagged = GREATEST(is_flagged, VALUES(is_flagged))`,
+      [cleanFp, seen.length, JSON.stringify(seen), ip, ua, flagged]
+    );
+
+    if (flagged) {
+      logSecurityEvent({
+        eventType: 'DEVICE_VELOCITY_ALERT',
+        severity: 'high',
+        actorRole: 'anonymous',
+        identifier: accountKey || null,
+        ipAddress: ip,
+        req,
+        details: { fingerprint_prefix: cleanFp.slice(0, 12), distinct_accounts: seen.length, limit: maxAccounts },
+      }).catch(() => {});
+    }
+    return { flagged: Boolean(flagged), count: seen.length, fingerprint: cleanFp };
+  } catch (err) {
+    logDbWarnOnce('trackDeviceFingerprint', err);
+    return { flagged: false, count: 0, fingerprint: cleanFp };
   }
 }
 
@@ -308,10 +377,14 @@ async function unblockIp(ipAddress) {
 /**
  * Evaluate pre-disbursement KYC, biometric, and fraud signals before releasing loan funds.
  */
-async function evaluateDisbursementSecurity(borrowerId) {
+async function evaluateDisbursementSecurity(borrowerId, { principalAmount = 0, applicationId = null, loanId = null } = {}) {
   const [borrower] = await query(
     `SELECT id, full_name, status, face_scan_verified, face_match_status, face_match_score,
-            kyc_risk_flag, kyc_risk_reason
+            kyc_risk_flag, kyc_risk_reason, bank_verified, bank_details_changed_at,
+            CASE WHEN bank_details_changed_at IS NOT NULL
+                 THEN TIMESTAMPDIFF(HOUR, bank_details_changed_at, NOW())
+                 ELSE NULL END AS hours_since_bank_change,
+            credit_bureau_score, mobile_verified, pan_verified, liveness_verified
      FROM borrowers WHERE id = ? LIMIT 1`,
     [borrowerId]
   );
@@ -334,6 +407,11 @@ async function evaluateDisbursementSecurity(borrowerId) {
   );
 
   const issues = [];
+  const strictPublic = String(process.env.STRICT_PUBLIC_MODE || 'false').toLowerCase() === 'true';
+  const requireMandate = strictPublic || String(process.env.REQUIRE_ACTIVE_MANDATE_FOR_DISBURSEMENT || 'false').toLowerCase() === 'true';
+  const freezeHours = Math.max(0, Number(process.env.BANK_CHANGE_FREEZE_HOURS ?? 24));
+  const guarantorThreshold = Math.max(0, Number(process.env.GUARANTOR_REQUIRED_THRESHOLD ?? 50000));
+
   if (Number(borrower.kyc_risk_flag) === 1) {
     issues.push(borrower.kyc_risk_reason || 'Account is flagged for suspicious KYC/IP activity.');
   }
@@ -345,6 +423,37 @@ async function evaluateDisbursementSecurity(borrowerId) {
   }
   if (Number(dupOrRejected[0]?.cnt || 0) > 0) {
     issues.push(`${Number(dupOrRejected[0].cnt)} duplicate or rejected document(s) detected.`);
+  }
+  if (
+    freezeHours > 0 &&
+    borrower.hours_since_bank_change !== null &&
+    borrower.hours_since_bank_change !== undefined &&
+    Number(borrower.hours_since_bank_change) < freezeHours
+  ) {
+    const remainingHrs = Math.max(1, freezeHours - Number(borrower.hours_since_bank_change));
+    issues.push(`Bank account cooling-off freeze active (${remainingHrs}h remaining after recent bank detail change).`);
+  }
+  if (borrower.credit_bureau_score !== null && borrower.credit_bureau_score !== undefined && Number(borrower.credit_bureau_score) < 550) {
+    issues.push(`Low credit bureau score (${borrower.credit_bureau_score} < 550 minimum policy).`);
+  }
+  if (requireMandate) {
+    const mandates = await query(
+      "SELECT COUNT(*) AS cnt FROM autopay_mandates WHERE borrower_id = ? AND status = 'Active'",
+      [borrowerId]
+    );
+    if (Number(mandates[0]?.cnt || 0) === 0) {
+      issues.push('Active UPI AutoPay / e-NACH mandate is required prior to disbursement.');
+    }
+  }
+  if (strictPublic && Number(principalAmount) >= guarantorThreshold && (applicationId || loanId)) {
+    const gRows = await query(
+      `SELECT COUNT(*) AS cnt FROM loan_guarantors
+       WHERE borrower_id = ? AND (loan_id = ? OR application_id = ?) AND kyc_status = 'Verified'`,
+      [borrowerId, loanId || 0, applicationId || 0]
+    ).catch(() => [{ cnt: 0 }]);
+    if (Number(gRows[0]?.cnt || 0) === 0) {
+      issues.push(`A verified co-borrower/guarantor is required for loans >= ₹${guarantorThreshold.toLocaleString('en-IN')}.`);
+    }
   }
 
   return {
@@ -437,6 +546,7 @@ module.exports = {
   recordIpHit,
   flushIpActivity,
   logSecurityEvent,
+  trackDeviceFingerprint,
   blockIp,
   unblockIp,
   evaluateDisbursementSecurity,

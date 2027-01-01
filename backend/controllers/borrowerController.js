@@ -149,8 +149,14 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
   const hasBankUpdate = bank_account_number !== undefined;
   const cleanBank = hasBankUpdate ? (sanitizeString(bank_account_number, 40).replace(/\s+/g, '') || null) : null;
   const cleanBankHash = cleanBank ? blindIndex(normalizeIdentifierForHash('bank_account', cleanBank), 'bank_account') : null;
+  const cleanIfsc = bank_ifsc !== undefined ? (sanitizeString(bank_ifsc, 20).toUpperCase() || null) : null;
   const cleanUpi = upi_id !== undefined ? (sanitizeString(upi_id, 120) || null) : null;
   const newIdHashVal = normalizedNewId ? blindIndex(normalizedNewId, 'id_number') : null;
+
+  const bankChanged =
+    (cleanBank && cleanBank !== String(existing.bank_account_number || '').replace(/\s+/g, '')) ||
+    (cleanIfsc && cleanIfsc !== String(existing.bank_ifsc || '').toUpperCase()) ||
+    (cleanUpi && cleanUpi !== String(existing.upi_id || ''));
 
   await query(
     `UPDATE borrowers SET
@@ -172,6 +178,8 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
       bank_ifsc = COALESCE(?, bank_ifsc),
       bank_name = COALESCE(?, bank_name),
       upi_id = COALESCE(?, upi_id),
+      bank_details_changed_at = CASE WHEN ? = 1 THEN NOW() ELSE bank_details_changed_at END,
+      bank_verified = CASE WHEN ? = 1 THEN 0 ELSE bank_verified END,
       face_match_status = CASE WHEN ? = 1 THEN 'Not Checked' ELSE face_match_status END,
       face_match_score = CASE WHEN ? = 1 THEN NULL ELSE face_match_score END,
       kyc_risk_flag = CASE WHEN ? = 1 AND ? = 'borrower' THEN 1 ELSE kyc_risk_flag END,
@@ -193,9 +201,11 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
       bank_account_holder !== undefined ? (sanitizeString(bank_account_holder, 140) || null) : null,
       cleanBank ? encryptField(cleanBank) : null,
       cleanBankHash,
-      bank_ifsc !== undefined ? (sanitizeString(bank_ifsc, 20).toUpperCase() || null) : null,
+      cleanIfsc,
       bank_name !== undefined ? (sanitizeString(bank_name, 120) || null) : null,
       cleanUpi ? encryptField(cleanUpi) : null,
+      bankChanged ? 1 : 0,
+      bankChanged ? 1 : 0,
       idChanged ? 1 : 0,
       idChanged ? 1 : 0,
       idChanged ? 1 : 0,
@@ -205,6 +215,17 @@ const updateBorrowerProfile = asyncHandler(async (req, res) => {
       borrowerId,
     ]
   );
+
+  if (bankChanged) {
+    await securityService.logSecurityEvent({
+      eventType: 'BANK_DETAILS_CHANGED',
+      severity: 'high',
+      actorRole: req.user.role,
+      actorId: req.user.id,
+      req,
+      details: { target_borrower_id: borrowerId, cooling_off_hours: Number(process.env.BANK_CHANGE_FREEZE_HOURS ?? 24) },
+    });
+  }
 
   if (idChanged) {
     await securityService.logSecurityEvent({

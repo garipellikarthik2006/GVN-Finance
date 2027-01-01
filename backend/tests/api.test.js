@@ -56,7 +56,12 @@ test('HTTP layer: serves frontend pages, protects private APIs with 401, and ret
       ['/admin/documents.html', 'documentsPagination'],
       ['/admin/loans.html', 'loansPagination'],
       ['/admin/payments.html', 'transactionsPagination'],
+      ['/admin/recovery.html', 'recoveryLoansBody'],
+      ['/admin/compliance.html', 'readinessMatrixBody'],
       ['/admin/security.html', 'securityEventsPagination'],
+      ['/privacy.html', 'DPDP Act 2023'],
+      ['/terms.html', 'Fair Practices Code'],
+      ['/grievance.html', 'grievanceForm'],
       ['/borrower/my-loans.html', 'loansPagination'],
       ['/borrower/payments.html', 'transactionsPagination'],
       ['/borrower/profile.html', 'profileAutoPayWrap'],
@@ -72,7 +77,7 @@ test('HTTP layer: serves frontend pages, protects private APIs with 401, and ret
     assert.equal(privRes.status, 404);
 
     // 3. Protected routes require JWT (401 without token/cookie)
-    for (const path of ['/api/borrowers', '/api/loans', '/api/applications', '/api/payments/transactions', '/api/reminders', '/api/reports/dashboard', '/api/reports/audit-logs', '/api/security/overview', '/api/security/ips', '/api/security/events', '/api/security/blacklist', '/api/auth/2fa/status']) {
+    for (const path of ['/api/borrowers', '/api/loans', '/api/applications', '/api/payments/transactions', '/api/reminders', '/api/reports/dashboard', '/api/reports/audit-logs', '/api/security/overview', '/api/security/ips', '/api/security/events', '/api/security/blacklist', '/api/security/readiness', '/api/auth/2fa/status', '/api/verification/providers', '/api/recovery/overview', '/api/compliance/overview', '/api/compliance/my-data']) {
       const res = await fetch(`${baseUrl}${path}`);
       assert.equal(res.status, 401, `Expected 401 for unauthenticated ${path}`);
     }

@@ -19,5 +19,6 @@ router.post('/borrowers/:id/clear-flag', securityController.clearBorrowerFlagHan
 router.get('/blacklist', securityController.listBlacklistHandler);
 router.post('/blacklist', securityController.addBlacklistHandler);
 router.delete('/blacklist/:id', securityController.removeBlacklistHandler);
+router.get('/readiness', securityController.getSecurityReadinessHandler);
 
 module.exports = router;

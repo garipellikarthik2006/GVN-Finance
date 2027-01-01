@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy (DPDP Act 2023 &amp; Aadhaar Notice) – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+</head>
+<body class="page-enter">
+  <main style="max-width:860px;margin:40px auto;padding:0 20px;">
+    <div class="flex justify-between items-center mb-4">
+      <a href="/index.html" class="flex items-center gap-2" style="text-decoration:none;color:var(--text);">
+        <div class="brand-mark">GVN</div>
+        <strong>GVN Finance</strong>
+      </a>
+      <div class="flex gap-2">
+        <a href="/terms.html" class="btn btn-outline btn-sm">Terms &amp; APR</a>
+        <a href="/grievance.html" class="btn btn-outline btn-sm">Grievance Officer</a>
+        <a href="/login.html" class="btn btn-primary btn-sm">Sign In</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-body" style="line-height:1.7;font-size:14px;">
+        <span class="badge badge-primary mb-2">Policy Version 2027-01</span>
+        <h1 style="font-size:26px;margin-bottom:8px;">Privacy Policy &amp; DPDP Act 2023 Notice</h1>
+        <p class="text-muted">Effective January 2027 • Compliant with India's Digital Personal Data Protection Act, 2023 &amp; Aadhaar Act Principles</p>
+
+        <h3 class="mt-4">1. Purpose Limitation &amp; Data Collected</h3>
+        <p>GVN Finance collects only the personal data strictly necessary to assess identity, prevent impersonation/fraud, administer secured lending agreements, process repayments, and comply with legal record-keeping obligations: name, date of birth, mobile number, email, address, occupation, monthly income, emergency/guarantor contacts, government ID proof (masked in bulk views and encrypted at rest), bank account/UPI details, collateral details, live selfie/liveness capture, and IP/device security telemetry.</p>
+
+        <h3 class="mt-4">2. Aadhaar Act &amp; Offline e-KYC Safeguards</h3>
+        <p>Your Aadhaar number is encrypted at rest using <strong>AES-256-GCM</strong> and matched internally using irreversible <strong>HMAC-SHA256</strong> blind indexes. Uploaded KYC documents and biometric selfies are stored privately (never publicly exposed via static URLs) and are never shared with third-party advertisers.</p>
+
+        <h3 class="mt-4">3. Security Safeguards</h3>
+        <p>We protect data using TLS/HTTPS in transit, AES-256-GCM field-level encryption at rest, HttpOnly; Secure; SameSite=Strict session cookies with rotating refresh tokens, Admin TOTP 2FA, strict nonce-based Content Security Policy, continuous IP/device abuse monitoring, and HMAC-signed payment webhooks.</p>
+
+        <h3 class="mt-4">4. Consent &amp; Your DPDP Act Rights</h3>
+        <ul style="margin:8px 0 8px 20px;">
+          <li><strong>Right to Access &amp; Export:</strong> Borrowers can download a JSON copy of their stored profile, loan records, and consent logs from <em>Borrower Portal → My Profile → Data &amp; Privacy Rights</em>.</li>
+          <li><strong>Right to Correction &amp; Erasure:</strong> Borrowers may request correction or erasure. Note that active loans, payment ledger entries, and tax/audit records are subject to statutory financial retention until settlement and applicable legal retention periods expire.</li>
+          <li><strong>Immutable Consent Logs:</strong> Every registration and verification consent is logged with timestamp, IP address, policy version, and consent scope.</li>
+        </ul>
+
+        <h3 class="mt-4">5. Data Retention &amp; Deletion</h3>
+        <p>Incomplete OTP verification sessions expire automatically. Fake accounts without financial transactions may be permanently deleted and replaced only by irreversible HMAC-SHA256 blacklist hashes to prevent repeat fraud.</p>
+
+        <h3 class="mt-4">6. Grievance Officer</h3>
+        <p>If you have any privacy complaint or data-rights request, please contact our Grievance Officer via the <a href="/grievance.html">Grievance Redressal Portal</a>.</p>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

@@ -16,6 +16,7 @@ class LVFaceScanner {
     this.lastCheck = { valid: false, reason: 'No face detected inside the oval.' };
     this.capturedBlob = null;
     this.capturedUrl = null;
+    this.livenessProof = null;
     if (this.container) this.render();
   }
 
@@ -441,10 +442,35 @@ class LVFaceScanner {
       return;
     }
 
+    const prompts = [
+      'Slightly turn your head LEFT',
+      'Slightly turn your head RIGHT',
+      'Blink twice & smile',
+      'Nod slightly forward',
+    ].sort(() => Math.random() - 0.5).slice(0, 2);
+
+    const sampleFrameLuma = () => {
+      const ctxD = this.detectCanvas.getContext('2d', { willReadFrequently: true });
+      ctxD.drawImage(this.videoEl, 0, 0, 80, 64);
+      const data = ctxD.getImageData(0, 0, 80, 64).data;
+      const out = new Uint8Array(80 * 64);
+      for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+        out[p] = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+      }
+      return out;
+    };
+    const frameDelta = (a, b) => {
+      let sum = 0;
+      for (let i = 0; i < a.length; i += 1) sum += Math.abs(a[i] - b[i]);
+      return sum / a.length;
+    };
+
     this.captureBtn.disabled = true;
     this.stopFaceMonitor();
-    this.statusEl.textContent = 'Scanning face inside oval... Hold steady.';
     this.scanLineEl.style.display = 'block';
+    const startTs = Date.now();
+    const results = [];
+    let maxDelta = 0;
 
     let pos = 18;
     const sweepTimer = setInterval(() => {
@@ -452,9 +478,27 @@ class LVFaceScanner {
       this.scanLineEl.style.top = `${pos}%`;
     }, 120);
 
-    await new Promise((r) => setTimeout(r, 700));
+    for (const promptText of prompts) {
+      const before = sampleFrameLuma();
+      this.badgeEl.className = 'badge badge-info';
+      this.badgeEl.textContent = 'Liveness Check';
+      this.statusEl.textContent = `Active Liveness: ${promptText}...`;
+      await new Promise((r) => setTimeout(r, 950));
+      const after = sampleFrameLuma();
+      const delta = frameDelta(before, after);
+      if (delta > maxDelta) maxDelta = delta;
+      results.push({ prompt: promptText, delta: Number(delta.toFixed(2)), passed: delta >= 2.5 });
+    }
+
     clearInterval(sweepTimer);
     this.scanLineEl.style.display = 'none';
+
+    this.livenessProof = {
+      mode: 'webcam_challenge',
+      duration_ms: Date.now() - startTs,
+      motion_delta: Number(maxDelta.toFixed(2)),
+      challenges: results,
+    };
 
     // Re-capture and re-verify at exact moment of snapshot so user didn't move away mid-scan
     drawCurrentFrame();
@@ -514,6 +558,10 @@ class LVFaceScanner {
 
   getBlob() {
     return this.capturedBlob;
+  }
+
+  getLivenessProof() {
+    return this.livenessProof;
   }
 }
 

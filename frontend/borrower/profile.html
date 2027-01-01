@@ -49,12 +49,14 @@
         </div>
         <div id="profileFaceScannerWrap" style="max-width:760px;" class="mt-4"></div>
         <div id="profileAutoPayWrap" style="max-width:760px;" class="mt-4"></div>
+        <div id="profileSecurityWrap" style="max-width:760px;" class="mt-4"></div>
       </main>
     </div>
   </div>
   <script src="/assets/js/api.js"></script>
   <script src="/assets/js/onlinePayments.js"></script>
   <script src="/assets/js/faceScanner.js"></script>
+  <script src="/assets/js/profileSecurity.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', async () => {
       const user = LV.renderShell({ role: 'borrower', activeKey: 'profile', title: 'My Profile', subtitle: 'Keep your contact, income & emergency information up to date' });

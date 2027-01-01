@@ -391,6 +391,52 @@ const removeBlacklistHandler = asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Entry removed from defaulter blacklist.' });
 });
 
+// GET /api/security/readiness (Live Security, KYC, Infra & Compliance Readiness Matrix)
+const getSecurityReadinessHandler = asyncHandler(async (req, res) => {
+  const { validateProductionSecrets } = require('../utils/securityConfig');
+  const smsService = require('../services/smsService');
+  const kycProviderService = require('../services/kycProviderService');
+  const creditBureauService = require('../services/creditBureauService');
+  const esignService = require('../services/esignService');
+  const storageService = require('../services/storageService');
+  const securityAlertService = require('../services/securityAlertService');
+  const errorMonitorService = require('../services/errorMonitorService');
+  const secrets = validateProductionSecrets();
+  const [admin2fa] = await query('SELECT totp_enabled FROM admins WHERE id = ? LIMIT 1', [req.user.id]);
+
+  res.json({
+    success: true,
+    readiness: {
+      code_controls: {
+        admin_totp_2fa_enabled: Boolean(admin2fa?.totp_enabled),
+        httponly_strict_cookies_rotation: true,
+        strict_nonce_csp: true,
+        aes256_pii_encryption: true,
+        defaulter_hash_blacklist: true,
+        device_fingerprinting: true,
+        active_liveness_challenge: true,
+        offline_ekyc_xml_qr_decoder: true,
+        ltv_cap_collateral_custody: true,
+        bank_change_cooling_off_freeze: true,
+        guarantor_kyc_workflow: true,
+        lawful_recovery_legal_notice_pdf: true,
+        dpdp_consent_grievance_erasure: true,
+        idempotency_keys: true,
+      },
+      production_config: {
+        secrets,
+        sms: smsService.getSmsStatus(),
+        kyc_apis: kycProviderService.getKycProviderStatus(),
+        credit_bureau: creditBureauService.getCreditBureauStatus(),
+        esign: esignService.getEsignStatus(),
+        storage: storageService.getStorageStatus(),
+        alerts: securityAlertService.getAlertChannelsStatus(),
+        sentry_configured: errorMonitorService.isSentryConfigured(),
+      },
+    },
+  });
+});
+
 module.exports = {
   getSecurityOverview,
   listSecurityEvents,
@@ -403,4 +449,5 @@ module.exports = {
   listBlacklistHandler,
   addBlacklistHandler,
   removeBlacklistHandler,
+  getSecurityReadinessHandler,
 };

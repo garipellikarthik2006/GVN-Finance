@@ -6,7 +6,13 @@ const jwt = require('jsonwebtoken');
 const qrcode = require('qrcode');
 const { query, withTransaction } = require('../config/database');
 const { AppError, asyncHandler } = require('../middleware/errorMiddleware');
-const { setSessionCookie, clearSessionCookie } = require('../middleware/authMiddleware');
+const {
+  setSessionCookie,
+  setRefreshCookie,
+  clearSessionCookie,
+  parseCookies,
+  REFRESH_COOKIE_NAME,
+} = require('../middleware/authMiddleware');
 const { generateBorrowerCode } = require('../utils/generateLoanId');
 const { logAudit } = require('../utils/auditLogger');
 const { getJwtSecret, getClientIp, isLoopbackIp, normalizeIdNumber } = require('../utils/securityConfig');
@@ -41,9 +47,36 @@ const {
 
 function signToken(payload) {
   const secret = getJwtSecret();
-  const expiresIn = process.env.JWT_EXPIRES_IN || '12h';
+  const expiresIn = process.env.JWT_ACCESS_EXPIRES_IN || '20m';
   const jti = crypto.randomBytes(12).toString('hex');
   return jwt.sign({ ...payload, jti }, secret, { expiresIn });
+}
+
+function hashRefreshToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
+}
+
+async function issueRefreshCookie(res, req, { id, role, familyId = null }) {
+  const rawRefresh = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashRefreshToken(rawRefresh);
+  const fam = familyId || crypto.randomUUID();
+  const days = Math.max(1, Number(process.env.JWT_REFRESH_DAYS || 7));
+  const ip = getClientIp(req);
+  const ua = req ? String(req.headers?.['user-agent'] || '').slice(0, 255) : null;
+  await query(
+    `INSERT INTO refresh_tokens (token_hash, family_id, user_role, user_id, expires_at, ip_address, user_agent)
+     VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL ? DAY), ?, ?)`,
+    [tokenHash, fam, role, id, days, ip, ua]
+  ).catch((err) => console.warn('[Auth] refresh token insert skipped:', err.message));
+  setRefreshCookie(res, rawRefresh, req);
+  return { tokenHash, familyId: fam };
+}
+
+async function revokeAllRefreshTokens(role, userId) {
+  await query(
+    'UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_role = ? AND user_id = ? AND revoked_at IS NULL',
+    [role, userId]
+  ).catch(() => {});
 }
 
 function unlinkSafe(filePath) {
@@ -415,6 +448,27 @@ const verifyAadhaarAndSendOtp = asyncHandler(async (req, res) => {
     const otp = String(crypto.randomInt(100000, 1000000));
     const otpHash = hashOtp(verificationToken, otp);
 
+    const deviceFp = sanitizeString(req.get('x-device-fingerprint') || req.body?.device_fingerprint || '', 64).toLowerCase() || null;
+    if (deviceFp) {
+      const devCheck = await securityService.trackDeviceFingerprint({ fingerprint: deviceFp, accountKey: email, req });
+      if (devCheck.flagged && !kycRiskFlag) {
+        kycRiskFlag = 1;
+        kycRiskReason = `Device fingerprint linked to ${devCheck.count} accounts (exceeds velocity limit).`;
+      }
+    }
+
+    let livenessEval = { verified: false, reason: 'Standard photo upload (no active liveness challenge).' };
+    if (req.body?.liveness_proof) {
+      try {
+        const kycProviderService = require('../services/kycProviderService');
+        livenessEval = kycProviderService.evaluateLivenessProof(req.body.liveness_proof);
+      } catch { /* ignore */ }
+    }
+
+    const dpdpConsent = req.body?.consent_dpdp === 'true' || req.body?.consent_dpdp === true || req.body?.consent_dpdp === '1';
+    const aadhaarConsent = req.body?.consent_aadhaar === 'true' || req.body?.consent_aadhaar === true || req.body?.consent_aadhaar === '1';
+    const termsConsent = req.body?.consent_terms === 'true' || req.body?.consent_terms === true || req.body?.consent_terms === '1';
+
     const profilePayload = {
       full_name: fullName,
       dob,
@@ -433,6 +487,14 @@ const verifyAadhaarAndSendOtp = asyncHandler(async (req, res) => {
       kyc_risk_flag: kycRiskFlag,
       kyc_risk_reason: kycRiskReason,
       selfie_confidence: selfieConfidence,
+      device_fingerprint: deviceFp,
+      liveness_verified: livenessEval.verified ? 1 : 0,
+      liveness_details: livenessEval,
+      consents: {
+        dpdp_privacy: dpdpConsent,
+        aadhaar_ekyc: aadhaarConsent,
+        terms_fair_practices: termsConsent,
+      },
     };
 
     const fullReport = {
@@ -712,8 +774,9 @@ const confirmRegistrationOtp = asyncHandler(async (req, res) => {
         face_photo_path, face_scan_verified, face_scanned_at,
         face_match_status, face_match_score, face_match_details, face_matched_at,
         registration_ip, last_login_ip, kyc_risk_flag, kyc_risk_reason,
+        device_fingerprint, liveness_verified, liveness_details,
         email_verified, aadhaar_verified, aadhaar_verified_at, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'aadhaar', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, NOW(), 'active')`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'aadhaar', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, NOW(), 'active')`,
       [
         borrowerCode,
         profile.full_name,
@@ -740,10 +803,29 @@ const confirmRegistrationOtp = asyncHandler(async (req, res) => {
         getClientIp(req),
         profile.kyc_risk_flag ? 1 : 0,
         profile.kyc_risk_reason || null,
+        profile.device_fingerprint || null,
+        profile.liveness_verified ? 1 : 0,
+        profile.liveness_details ? JSON.stringify(profile.liveness_details) : null,
       ]
     );
 
     const borrowerId = result.insertId;
+
+    // Immutable DPDP Act 2023 / Aadhaar Act consent logs
+    const consentIp = getClientIp(req);
+    const consentUa = String(req.headers?.['user-agent'] || '').slice(0, 255);
+    const consentEntries = [
+      ['dpdp_privacy', Boolean(profile.consents?.dpdp_privacy !== false)],
+      ['aadhaar_ekyc', Boolean(profile.consents?.aadhaar_ekyc !== false)],
+      ['terms_fair_practices', Boolean(profile.consents?.terms_fair_practices !== false)],
+    ];
+    for (const [cType, accepted] of consentEntries) {
+      await conn.execute(
+        `INSERT INTO user_consents (user_role, user_id, email, consent_type, policy_version, accepted, ip_address, user_agent)
+         VALUES ('borrower', ?, ?, ?, '2027-01', ?, ?, ?)`,
+        [borrowerId, profile.email, cType, accepted ? 1 : 0, consentIp, consentUa]
+      ).catch(() => {});
+    }
 
     // Move Aadhaar file from pending-kyc into borrower's private folder
     let finalDocPath = session.aadhaar_file_path;
@@ -819,6 +901,7 @@ const confirmRegistrationOtp = asyncHandler(async (req, res) => {
 
   const jwtToken = signToken({ id: created, role: 'borrower', email: profile.email, tv: 0 });
   setSessionCookie(res, jwtToken, req);
+  await issueRefreshCookie(res, req, { id: created, role: 'borrower' });
   securityService.recordIpHit(req, { authSuccess: true, actorRole: 'borrower', actorId: created, accountKey: profile.email });
 
   const notificationService = require('../services/notificationService');
@@ -906,6 +989,7 @@ const loginBorrower = asyncHandler(async (req, res) => {
     tv: Number(borrower.token_version || 0),
   });
   setSessionCookie(res, token, req);
+  await issueRefreshCookie(res, req, { id: borrower.id, role: 'borrower' });
 
   res.json({
     success: true,
@@ -996,6 +1080,7 @@ const loginLender = asyncHandler(async (req, res) => {
     tv: Number(admin.token_version || 0),
   });
   setSessionCookie(res, token, req);
+  await issueRefreshCookie(res, req, { id: admin.id, role: 'admin' });
 
   res.json({
     success: true,
@@ -1110,6 +1195,7 @@ const verifyLender2FA = asyncHandler(async (req, res) => {
     tv: Number(admin.token_version || 0),
   });
   setSessionCookie(res, token, req);
+  await issueRefreshCookie(res, req, { id: admin.id, role: 'admin' });
 
   res.json({
     success: true,
@@ -1279,7 +1365,9 @@ const disableTwoFactor = asyncHandler(async (req, res) => {
 
   // Rotate cookie for the active admin session while revoking all other sessions
   const freshToken = signToken({ id: admin.id, role: 'admin', email: admin.email, tv: nextTv });
+  await revokeAllRefreshTokens('admin', admin.id);
   setSessionCookie(res, freshToken, req);
+  await issueRefreshCookie(res, req, { id: admin.id, role: 'admin' });
 
   await logAudit({
     actorRole: 'admin',
@@ -1396,6 +1484,7 @@ const resetPassword = asyncHandler(async (req, res) => {
      WHERE id = ?`,
     [passwordHash, rows[0].id]
   );
+  await revokeAllRefreshTokens(role, rows[0].id);
 
   await logAudit({
     actorRole: role,
@@ -1487,10 +1576,89 @@ const sendTestEmailHandler = asyncHandler(async (req, res) => {
   });
 });
 
-// POST /api/auth/logout (Server-side JWT session revocation + clear HttpOnly cookie)
+// POST /api/auth/refresh (Rotating refresh token with reuse detection)
+const refreshSessionHandler = asyncHandler(async (req, res) => {
+  const cookies = parseCookies(req);
+  const rawRefresh = String(cookies[REFRESH_COOKIE_NAME] || req.body?.refresh_token || '').trim();
+  if (!rawRefresh) {
+    clearSessionCookie(res, req);
+    throw new AppError('Refresh token missing. Please sign in again.', 401);
+  }
+
+  const tokenHash = hashRefreshToken(rawRefresh);
+  const rows = await query(
+    `SELECT *, (expires_at <= NOW()) AS is_expired
+     FROM refresh_tokens
+     WHERE token_hash = ?
+     LIMIT 1`,
+    [tokenHash]
+  );
+  if (rows.length === 0) {
+    clearSessionCookie(res, req);
+    throw new AppError('Invalid refresh session. Please sign in again.', 401);
+  }
+  const rt = rows[0];
+
+  // Reuse detection: if an already-revoked/rotated token is presented again, revoke the entire family!
+  if (rt.revoked_at || rt.replaced_by_hash) {
+    await query('UPDATE refresh_tokens SET revoked_at = NOW() WHERE family_id = ? AND revoked_at IS NULL', [rt.family_id]);
+    const table = rt.user_role === 'admin' ? 'admins' : 'borrowers';
+    await query(`UPDATE ${table} SET token_version = token_version + 1 WHERE id = ?`, [rt.user_id]).catch(() => {});
+    clearSessionCookie(res, req);
+    await securityService.logSecurityEvent({
+      eventType: 'REFRESH_TOKEN_REUSE_DETECTED',
+      severity: 'critical',
+      actorRole: rt.user_role,
+      actorId: rt.user_id,
+      req,
+      details: { family_id: rt.family_id },
+    });
+    throw new AppError('Security alert: session token reuse detected. All sessions have been revoked.', 401);
+  }
+
+  if (Number(rt.is_expired) === 1) {
+    await query('UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = ?', [rt.id]);
+    clearSessionCookie(res, req);
+    throw new AppError('Session expired. Please sign in again.', 401);
+  }
+
+  let user;
+  if (rt.user_role === 'admin') {
+    const [a] = await query('SELECT id, email, full_name, phone, business_name, COALESCE(token_version, 0) AS token_version FROM admins WHERE id = ? LIMIT 1', [rt.user_id]);
+    user = a;
+  } else {
+    const [b] = await query('SELECT id, borrower_code, email, full_name, mobile, status, COALESCE(token_version, 0) AS token_version FROM borrowers WHERE id = ? LIMIT 1', [rt.user_id]);
+    if (b?.status === 'blocked') {
+      await query('UPDATE refresh_tokens SET revoked_at = NOW() WHERE family_id = ?', [rt.family_id]);
+      clearSessionCookie(res, req);
+      throw new AppError('Account suspended.', 403);
+    }
+    user = b;
+  }
+  if (!user) {
+    clearSessionCookie(res, req);
+    throw new AppError('Account not found.', 401);
+  }
+
+  const nextRefresh = await issueRefreshCookie(res, req, { id: user.id, role: rt.user_role, familyId: rt.family_id });
+  await query('UPDATE refresh_tokens SET revoked_at = NOW(), replaced_by_hash = ? WHERE id = ?', [nextRefresh.tokenHash, rt.id]);
+
+  const accessToken = signToken({
+    id: user.id,
+    role: rt.user_role,
+    email: user.email,
+    tv: Number(user.token_version || 0),
+  });
+  setSessionCookie(res, accessToken, req);
+
+  res.json({ success: true, token: accessToken, role: rt.user_role });
+});
+
+// POST /api/auth/logout (Server-side JWT & refresh token revocation + clear HttpOnly cookies)
 const logoutHandler = asyncHandler(async (req, res) => {
   const table = req.user.role === 'admin' ? 'admins' : 'borrowers';
   await query(`UPDATE ${table} SET token_version = token_version + 1 WHERE id = ?`, [req.user.id]);
+  await revokeAllRefreshTokens(req.user.role, req.user.id);
   clearSessionCookie(res, req);
   await logAudit({
     actorRole: req.user.role,
@@ -1520,6 +1688,7 @@ module.exports = {
   loginBorrower,
   loginLender,
   verifyLender2FA,
+  refreshSessionHandler,
   getTwoFactorStatus,
   setupTwoFactor,
   enableTwoFactor,

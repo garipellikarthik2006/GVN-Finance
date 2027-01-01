@@ -191,6 +191,38 @@ async function assessBorrowerRisk(borrowerId) {
     });
   }
 
+  // 6. Credit Bureau Score (CIBIL / Experian / CRIF)
+  if (borrower.credit_bureau_score !== null && borrower.credit_bureau_score !== undefined) {
+    const cb = Number(borrower.credit_bureau_score);
+    if (cb >= 750) {
+      score -= 15;
+      factors.push({ indicator: 'Strong Credit Bureau Score', impact: 'positive', points: '-15', explanation: `Verified score ${cb}/900 (${borrower.credit_bureau_provider || 'Bureau'}).` });
+    } else if (cb >= 650) {
+      score -= 5;
+      factors.push({ indicator: 'Fair Credit Bureau Score', impact: 'positive', points: '-5', explanation: `Verified score ${cb}/900 (${borrower.credit_bureau_provider || 'Bureau'}).` });
+    } else {
+      score += 25;
+      factors.push({ indicator: 'Low Credit Bureau Score', impact: 'negative', points: '+25', explanation: `Bureau score ${cb}/900 indicates elevated default risk.` });
+    }
+  }
+
+  // 7. Multi-Factor Identity Trust Bonus (Mobile OTP / PAN / Penny-Drop / Active Liveness)
+  let trustSignals = 0;
+  if (Number(borrower.mobile_verified) === 1) trustSignals += 1;
+  if (Number(borrower.pan_verified) === 1) trustSignals += 1;
+  if (Number(borrower.bank_verified) === 1) trustSignals += 1;
+  if (Number(borrower.liveness_verified) === 1) trustSignals += 1;
+  if (trustSignals > 0) {
+    const bonus = Math.min(12, trustSignals * 3);
+    score -= bonus;
+    factors.push({
+      indicator: 'Extended KYC Trust Signals',
+      impact: 'positive',
+      points: `-${bonus}`,
+      explanation: `${trustSignals}/4 verified (Mobile OTP, PAN API, Bank Penny-Drop, Active Liveness).`,
+    });
+  }
+
   const clampedScore = Math.max(0, Math.min(100, Math.round(score)));
   let riskLevel = 'Low Risk';
   if (clampedScore > 65) riskLevel = 'High Risk';

@@ -50,6 +50,12 @@ const LV = {
     if (!(options.body instanceof FormData) && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
     }
+    if (window.LVDeviceFingerprint && !headers['X-Device-Fingerprint']) {
+      try {
+        const fp = await window.LVDeviceFingerprint.get();
+        if (fp) headers['X-Device-Fingerprint'] = fp;
+      } catch { /* ignore */ }
+    }
 
     const isHeavyEndpoint = /\/(verify-aadhaar|documents\/upload|face-match|rescan)/.test(endpoint);
     const timeoutMs = options.timeoutMs || (isHeavyEndpoint ? 90000 : 30000);
@@ -77,7 +83,17 @@ const LV = {
       clearTimeout(timer);
     }
 
-    if (res.status === 401 && !endpoint.startsWith('/auth/login')) {
+    if (res.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/refresh') && !options._retried) {
+      // Attempt silent rotating HttpOnly refresh token exchange once
+      try {
+        const refreshRes = await fetch(`${this.API_BASE}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+        });
+        if (refreshRes.ok) {
+          return this.request(endpoint, { ...options, _retried: true });
+        }
+      } catch { /* fall through to login redirect */ }
       this.clearSession();
       window.location.href = '/login.html';
       throw new Error('Session expired. Please log in again.');
@@ -353,7 +369,9 @@ const LV = {
       { key: 'documents', label: 'Document & OCR', icon: 'scan-text', href: '/admin/documents.html' },
       { key: 'reports', label: 'Financial Reports', icon: 'bar-chart-3', href: '/admin/reports.html' },
       { key: 'audit-logs', label: 'Audit Logs', icon: 'scroll-text', href: '/admin/audit-logs.html' },
+      { key: 'recovery', label: 'Recovery Center', icon: 'scale', href: '/admin/recovery.html' },
       { key: 'security', label: 'Security & IP Monitor', icon: 'shield-alert', href: '/admin/security.html' },
+      { key: 'compliance', label: 'Compliance & Readiness', icon: 'file-check-2', href: '/admin/compliance.html' },
       { key: 'settings', label: 'Settings', icon: 'settings', href: '/admin/settings.html' },
     ];
 

@@ -5,7 +5,9 @@ const { getJwtSecret } = require('../utils/securityConfig');
 const securityService = require('../services/securityService');
 
 const SESSION_COOKIE_NAME = 'lv_session';
-const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60; // 12h (matches JWT_EXPIRES_IN default)
+const REFRESH_COOKIE_NAME = 'lv_refresh';
+const SESSION_MAX_AGE_SECONDS = Number(process.env.JWT_ACCESS_MAX_AGE_SECONDS || 20 * 60); // 20 min short-lived access token
+const REFRESH_MAX_AGE_SECONDS = Number(process.env.JWT_REFRESH_DAYS || 7) * 24 * 60 * 60; // 7 days rotating refresh token
 const FILE_QUERY_TOKEN_RE = /^\/api\/(documents\/\d+\/file|borrowers\/\d+\/face-photo|payments\/transactions\/\d+\/receipt|loans\/\d+\/agreement)(\?|$)/;
 
 function parseCookies(req) {
@@ -43,24 +45,29 @@ function setSessionCookie(res, token, req) {
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
+    'SameSite=Strict',
     `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
   ];
   if (shouldUseSecureCookie(req)) parts.push('Secure');
   res.append('Set-Cookie', parts.join('; '));
 }
 
-function clearSessionCookie(res, req) {
+function setRefreshCookie(res, refreshToken, req) {
   const parts = [
-    `${SESSION_COOKIE_NAME}=`,
-    'Path=/',
+    `${REFRESH_COOKIE_NAME}=${encodeURIComponent(refreshToken)}`,
+    'Path=/api/auth',
     'HttpOnly',
-    'SameSite=Lax',
-    'Max-Age=0',
-    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+    'SameSite=Strict',
+    `Max-Age=${REFRESH_MAX_AGE_SECONDS}`,
   ];
   if (shouldUseSecureCookie(req)) parts.push('Secure');
   res.append('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(res, req) {
+  const sec = shouldUseSecureCookie(req) ? '; Secure' : '';
+  res.append('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${sec}`);
+  res.append('Set-Cookie', `${REFRESH_COOKIE_NAME}=; Path=/api/auth; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${sec}`);
 }
 
 function isSameOriginForCookieCsrf(req) {
@@ -200,9 +207,13 @@ const protect = asyncHandler(async (req, res, next) => {
 module.exports = {
   protect,
   SESSION_COOKIE_NAME,
+  REFRESH_COOKIE_NAME,
+  SESSION_MAX_AGE_SECONDS,
+  REFRESH_MAX_AGE_SECONDS,
   parseCookies,
   shouldUseSecureCookie,
   setSessionCookie,
+  setRefreshCookie,
   clearSessionCookie,
   FILE_QUERY_TOKEN_RE,
 };

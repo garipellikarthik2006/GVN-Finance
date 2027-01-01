@@ -103,8 +103,26 @@ function normalizeIdNumber(idNumber) {
   return String(idNumber || '').replace(/[\s\-_]/g, '').toUpperCase().slice(0, 64);
 }
 
+function validateProductionSecrets() {
+  const jwtSecret = String(process.env.JWT_SECRET || '').trim();
+  const dataKey = String(process.env.DATA_ENCRYPTION_KEY || '').trim();
+  const dbUser = String(process.env.DB_USER || '').trim().toLowerCase();
+  const isProd = process.env.NODE_ENV === 'production';
+
+  return {
+    jwt_secret_64plus: jwtSecret.length >= 64,
+    jwt_secret_configured: jwtSecret.length >= 32,
+    data_encryption_key_dedicated: /^[0-9a-fA-F]{64}$/.test(dataKey),
+    db_user_least_privilege: Boolean(dbUser) && dbUser !== 'root',
+    is_production: isProd,
+    razorpay_webhook_configured: Boolean(String(process.env.RAZORPAY_WEBHOOK_SECRET || '').trim()),
+    strict_public_mode: String(process.env.STRICT_PUBLIC_MODE || 'false').toLowerCase() === 'true',
+  };
+}
+
 module.exports = {
   getJwtSecret,
+  validateProductionSecrets,
   getClientIp,
   isLoopbackIp,
   isPathInsideDir,

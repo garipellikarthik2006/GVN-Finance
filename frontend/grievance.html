@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grievance Redressal Officer – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/forms.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+</head>
+<body class="page-enter">
+  <main style="max-width:760px;margin:40px auto;padding:0 20px;">
+    <div class="flex justify-between items-center mb-4">
+      <a href="/index.html" class="flex items-center gap-2" style="text-decoration:none;color:var(--text);">
+        <div class="brand-mark">GVN</div>
+        <strong>GVN Finance</strong>
+      </a>
+      <div class="flex gap-2">
+        <a href="/privacy.html" class="btn btn-outline btn-sm">Privacy Policy</a>
+        <a href="/terms.html" class="btn btn-outline btn-sm">Terms &amp; APR</a>
+        <a href="/login.html" class="btn btn-primary btn-sm">Sign In</a>
+      </div>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Designated Grievance Redressal Officer</div>
+          <div class="card-subtitle">DPDP Act 2023 &amp; Fair Practices Code Escalation Contact</div>
+        </div>
+      </div>
+      <div class="card-body" id="grievanceOfficerInfo" style="font-size:13.5px;">Loading contact details...</div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Submit a Grievance or Privacy Request</div>
+          <div class="card-subtitle">Trackable ticket code generated immediately upon submission</div>
+        </div>
+      </div>
+      <div class="card-body">
+        <form id="grievanceForm" class="form-grid">
+          <div class="form-group">
+            <label class="form-label">Full Name <span class="req">*</span></label>
+            <input type="text" name="full_name" class="form-control" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Email Address <span class="req">*</span></label>
+            <input type="email" name="email" class="form-control" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Mobile Number</label>
+            <input type="tel" name="mobile" class="form-control" placeholder="+91..." />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Category <span class="req">*</span></label>
+            <select name="category" class="form-select" required>
+              <option value="privacy_dpdp">Privacy / DPDP Data Rights</option>
+              <option value="aadhaar_kyc">Aadhaar / KYC Verification</option>
+              <option value="interest_fees">Interest Rate / Fees / Penalty</option>
+              <option value="recovery_conduct">Recovery Notice / Conduct</option>
+              <option value="payment_dispute">Payment / Receipt Dispute</option>
+              <option value="security_fraud">Security / Fraud Report</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div class="form-group form-full">
+            <label class="form-label">Description <span class="req">*</span></label>
+            <textarea name="description" class="form-control" rows="4" placeholder="Describe the issue clearly with loan code or payment reference if applicable..." required></textarea>
+          </div>
+          <div class="form-full">
+            <button type="submit" class="btn btn-primary" id="submitGrievanceBtn">Register Grievance Ticket</button>
+          </div>
+        </form>
+        <div id="grievanceTicketResult" class="card hidden mt-4" style="padding:14px;border-left:4px solid var(--success);"></div>
+      </div>
+    </div>
+  </main>
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/grievance.js"></script>
+</body>
+</html>

@@ -97,6 +97,31 @@
             <label class="form-label">Appraised Value (₹)</label>
             <input type="number" name="appraised_value" class="form-control" min="0" step="100" />
           </div>
+          <div class="form-grid mb-3">
+            <div class="form-group">
+              <label class="form-label">Physical Locker ID</label>
+              <input type="text" name="custody_locker_id" class="form-control" placeholder="e.g., VAULT-A-14" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Seal / Pouch Number</label>
+              <input type="text" name="seal_number" class="form-control" placeholder="e.g., SEAL-2027-088" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Legal Lien / Hypothecation Type</label>
+              <select name="lien_type" class="form-select">
+                <option value="none">None / Pending</option>
+                <option value="sealed_pouch">Gold Sealed Pouch Custody</option>
+                <option value="rto_form_34">Vehicle RTO Form 34 Hypothecation</option>
+                <option value="original_deed_custody">Property Original Deed Custody</option>
+                <option value="hypothecation">General Hypothecation</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Lien / Registration Reference</label>
+              <input type="text" name="lien_reference" class="form-control" placeholder="e.g., Form34 / Deed No." />
+            </div>
+          </div>
           <div class="form-group mb-4">
             <label class="form-label">Valuation &amp; Physical Inspection Notes</label>
             <textarea name="valuation_notes" class="form-textarea" rows="3" placeholder="Enter assay/title/RC physical verification observations..."></textarea>
@@ -190,6 +215,10 @@
       f.inspection_status.value = c.inspection_status;
       f.appraised_value.value = c.appraised_value ?? c.estimated_value;
       f.valuation_notes.value = c.valuation_notes || '';
+      if (f.custody_locker_id) f.custody_locker_id.value = c.custody_locker_id || '';
+      if (f.seal_number) f.seal_number.value = c.seal_number || '';
+      if (f.lien_type) f.lien_type.value = c.lien_type || 'none';
+      if (f.lien_reference) f.lien_reference.value = c.lien_reference || '';
 
       let detailLines = [];
       if (c.collateral_type === 'gold') detailLines.push(`Gold Type: ${c.gold_type || '—'} • Weight: ${c.gold_weight_grams || '—'}g • Purity: ${c.gold_purity || '—'}`);
@@ -244,6 +273,10 @@
             inspection_status: f.inspection_status.value,
             appraised_value: f.appraised_value.value,
             valuation_notes: f.valuation_notes.value,
+            custody_locker_id: f.custody_locker_id?.value?.trim() || '',
+            seal_number: f.seal_number?.value?.trim() || '',
+            lien_type: f.lien_type?.value || 'none',
+            lien_reference: f.lien_reference?.value?.trim() || '',
           }),
         });
         LV.toast(res.message, 'success');

@@ -40,6 +40,10 @@ function errorHandler(err, req, res, next) {
 
   if (statusCode >= 500) {
     console.error('Unhandled Server Error:', err);
+    try {
+      const errorMonitor = require('../services/errorMonitorService');
+      errorMonitor.captureException(err, { method: req.method, path: req.originalUrl, user_role: req.user?.role || null });
+    } catch { /* ignore */ }
     if (process.env.NODE_ENV !== 'development') {
       message = 'Internal server error. Please try again later.';
     }

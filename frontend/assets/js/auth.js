@@ -270,6 +270,14 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    const consentDpdp = document.getElementById('consentDpdpChk');
+    const consentAadhaar = document.getElementById('consentAadhaarChk');
+    const consentTerms = document.getElementById('consentTermsChk');
+    if (consentDpdp && (!consentDpdp.checked || !consentAadhaar?.checked || !consentTerms?.checked)) {
+      LV.toast('Please accept the DPDP Privacy Policy, Aadhaar e-KYC consent, and Terms to proceed.', 'warning');
+      return;
+    }
+
     const btn = document.getElementById('regVerifyAadhaarBtn') || regForm.querySelector('button[type="submit"]');
     btn.disabled = true;
     btn.textContent = 'Scanning Aadhaar & Verifying Details...';
@@ -278,6 +286,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const formData = new FormData(regForm);
       if (faceBlob) {
         formData.append('face_photo', faceBlob, 'face-scan.jpg');
+      }
+      const livenessProof = faceScanner?.getLivenessProof?.();
+      if (livenessProof) {
+        formData.append('liveness_proof', JSON.stringify(livenessProof));
+      }
+      if (window.LVDeviceFingerprint) {
+        const fp = await window.LVDeviceFingerprint.get();
+        if (fp) formData.append('device_fingerprint', fp);
       }
       const data = await LV.request('/auth/register/verify-aadhaar', {
         method: 'POST',

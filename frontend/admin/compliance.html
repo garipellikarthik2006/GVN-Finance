@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Compliance &amp; Security Readiness – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Public-Release Security &amp; Integration Readiness Matrix</div>
+              <div class="card-subtitle">Live status of built-in security controls vs. optional paid external API keys</div>
+            </div>
+            <button type="button" id="refreshCompBtn" class="btn btn-outline btn-sm">Refresh</button>
+          </div>
+          <div class="card-body" id="readinessMatrixBody">Loading readiness checks...</div>
+        </section>
+
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Grievance Officer Tickets</div>
+              <div class="card-subtitle">Public &amp; borrower escalations submitted via /grievance.html</div>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead><tr><th>Ticket</th><th>Reporter</th><th>Category</th><th>Description</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody id="grievancesBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">DPDP Act Data Erasure / Correction Requests</div>
+              <div class="card-subtitle">Balances right-to-erasure against statutory financial record retention</div>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead><tr><th>Borrower</th><th>Type</th><th>Reason</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody id="erasureBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Immutable User Consent Audit Logs</div>
+              <div class="card-subtitle">Timestamped DPDP Privacy, Aadhaar e-KYC, and Fair Practices consents</div>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead><tr><th>Time</th><th>Email</th><th>Consent Scope</th><th>Policy</th><th>IP</th></tr></thead>
+              <tbody id="consentsBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/compliance.js"></script>
+</body>
+</html>

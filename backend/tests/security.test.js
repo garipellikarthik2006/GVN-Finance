@@ -379,3 +379,104 @@ test('Cookie parser and Razorpay webhook HMAC-SHA256 signature verification work
     else process.env.RAZORPAY_WEBHOOK_SECRET = prevSecret;
   }
 });
+
+test('UIDAI Offline Paperless e-KYC XML parser verifies iterated SHA-256 email & mobile hashes', () => {
+  const { iteratedSha256, parseOfflineKycXml, decodeSecureQr } = require('../utils/aadhaarOfflineKyc');
+  const shareCode = '1234';
+  const emailHash = iteratedSha256('arjun@gmail.com', shareCode, 2); // refId starts with 9012 -> last digit 2
+  const mobileHash = iteratedSha256('9848011111', shareCode, 2);
+  const xml = `
+    <OfflinePaperlessKyc referenceId="901220270101120000">
+      <UidData>
+        <Poi name="Arjun Sharma" dob="14-05-1995" gender="M" e="${emailHash}" m="${mobileHash}" />
+        <Poa house="12-4" street="MG Road" dist="Hyderabad" state="Telangana" pc="500001" />
+        <Pht>BASE64PHOTO</Pht>
+      </UidData>
+      <Signature><SignedInfo><Reference><DigestValue>abc</DigestValue></Reference></SignedInfo><SignatureValue>xyz</SignatureValue></Signature>
+    </OfflinePaperlessKyc>
+  `;
+  const ok = parseOfflineKycXml(xml, {
+    shareCode,
+    expectedEmail: 'arjun@gmail.com',
+    expectedMobile: '+919848011111',
+  });
+  assert.equal(ok.valid, true);
+  assert.equal(ok.has_xml_signature, true);
+  assert.equal(ok.email_linked_match, true);
+  assert.equal(ok.mobile_linked_match, true);
+  assert.equal(ok.poi.dob, '1995-05-14');
+
+  const badEmail = parseOfflineKycXml(xml, {
+    shareCode,
+    expectedEmail: 'scammer@gmail.com',
+    expectedMobile: '+919848011111',
+  });
+  assert.equal(badEmail.email_linked_match, false);
+  assert.equal(decodeSecureQr('12345').valid, false);
+});
+
+test('Active liveness evaluator, PAN/Bank validators, storage SigV4, and legal notice PDF work properly', async () => {
+  const kycProviderService = require('../services/kycProviderService');
+  const storageService = require('../services/storageService');
+  const { buildLegalDemandNoticePdf } = require('../utils/generateLegalNotice');
+
+  assert.equal(
+    kycProviderService.evaluateLivenessProof({
+      mode: 'webcam_challenge',
+      duration_ms: 2100,
+      motion_delta: 8.4,
+      challenges: [{ passed: true }, { passed: true }],
+    }).verified,
+    true
+  );
+  assert.equal(
+    kycProviderService.evaluateLivenessProof({
+      mode: 'webcam_challenge',
+      duration_ms: 200,
+      motion_delta: 0.4,
+      challenges: [{ passed: false }, { passed: false }],
+    }).verified,
+    false
+  );
+
+  const panRes = await kycProviderService.verifyPan({ pan: 'ABCPK4821D', expectedName: 'Arjun Sharma' });
+  assert.equal(panRes.format_valid, true);
+  const badPan = await kycProviderService.verifyPan({ pan: 'INVALID', expectedName: 'Arjun' });
+  assert.equal(badPan.verified, false);
+
+  const bankBadIfsc = await kycProviderService.verifyBankAccountPennyDrop({ accountNumber: '123456789012', ifsc: 'BAD' });
+  assert.equal(bankBadIfsc.status, 'invalid_ifsc');
+
+  // S3 SigV4 presigned URL generation check (without external network call)
+  const prevDriver = process.env.STORAGE_DRIVER;
+  const prevBucket = process.env.S3_BUCKET;
+  const prevKey = process.env.S3_ACCESS_KEY_ID;
+  const prevSec = process.env.S3_SECRET_ACCESS_KEY;
+  process.env.STORAGE_DRIVER = 's3';
+  process.env.S3_BUCKET = 'gvn-private-kyc';
+  process.env.S3_REGION = 'ap-south-1';
+  process.env.S3_ACCESS_KEY_ID = 'AKIAEXAMPLE';
+  process.env.S3_SECRET_ACCESS_KEY = 'secret_example_key';
+  try {
+    const signedUrl = storageService.getSignedDownloadUrl('1/aadhaar.pdf', 300);
+    assert.ok(signedUrl && signedUrl.includes('X-Amz-Signature='));
+    assert.ok(signedUrl.includes('X-Amz-Expires=300'));
+  } finally {
+    if (prevDriver === undefined) delete process.env.STORAGE_DRIVER; else process.env.STORAGE_DRIVER = prevDriver;
+    if (prevBucket === undefined) delete process.env.S3_BUCKET; else process.env.S3_BUCKET = prevBucket;
+    if (prevKey === undefined) delete process.env.S3_ACCESS_KEY_ID; else process.env.S3_ACCESS_KEY_ID = prevKey;
+    if (prevSec === undefined) delete process.env.S3_SECRET_ACCESS_KEY; else process.env.S3_SECRET_ACCESS_KEY = prevSec;
+  }
+
+  // Legal Demand Notice PDF generation
+  const pdfBuf = await buildLegalDemandNoticePdf({
+    loan: { loan_code: 'LN-2027-001', start_date: '2026-10-01', principal_amount: 100000, principal_outstanding: 100000, interest_outstanding: 4000, total_penalty_charged: 2000 },
+    borrower: { full_name: 'Test Borrower', borrower_code: 'BRW-1', residential_address: 'Hyderabad', mobile: '+919848011111', email: 'b@example.com' },
+    lender: { business_name: 'GVN Finance', full_name: 'Owner', email: 'owner@gvn.local', phone: '+919876543210' },
+    collaterals: [{ title: 'Gold Chain 20g', collateral_type: 'gold', lien_type: 'sealed_pouch', seal_number: 'S-12' }],
+    guarantors: [{ full_name: 'Test Guarantor', relationship: 'Brother', mobile: '+919848022222' }],
+    noticeRef: 'LDN-2027-TEST',
+    daysOverdue: 30,
+  });
+  assert.ok(pdfBuf.subarray(0, 5).toString('ascii') === '%PDF-');
+});

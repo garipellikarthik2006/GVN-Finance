@@ -27,6 +27,9 @@ const reminderRoutes = require('./routes/reminderRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const securityRoutes = require('./routes/securityRoutes');
 const webhookRoutes = require('./routes/webhookRoutes');
+const verificationRoutes = require('./routes/verificationRoutes');
+const recoveryRoutes = require('./routes/recoveryRoutes');
+const complianceRoutes = require('./routes/complianceRoutes');
 
 const app = express();
 
@@ -158,6 +161,9 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/reminders', reminderRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/security', securityRoutes);
+app.use('/api/verification', verificationRoutes);
+app.use('/api/recovery', recoveryRoutes);
+app.use('/api/compliance', complianceRoutes);
 
 // Static Frontend (Pure HTML/CSS/JS) — private uploads are NEVER exposed statically
 const frontendDir = path.resolve(__dirname, '../frontend');

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lawful Recovery Center – GVN Finance</title>
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="stylesheet" href="/assets/css/dashboard.css" />
+  <link rel="stylesheet" href="/assets/css/tables.css" />
+  <link rel="stylesheet" href="/assets/css/responsive.css" />
+  <link rel="stylesheet" href="/assets/css/dark-mode.css" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="page-enter">
+  <div class="app-shell">
+    <aside class="sidebar" id="lvSidebar"></aside>
+    <div class="sidebar-overlay" id="lvSidebarOverlay"></div>
+    <div class="main-wrapper">
+      <header class="topbar" id="lvTopbar"></header>
+      <main class="main-content">
+        <section class="kpi-grid mb-4" id="recoveryKpis"></section>
+
+        <section class="card mb-4">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Overdue &amp; Defaulted Loans — Escalating Recovery Queue</div>
+              <div class="card-subtitle">Apply documented late penalties, issue formal email/guarantor notices &amp; generate Legal Demand Notice PDFs</div>
+            </div>
+            <button type="button" id="refreshRecoveryBtn" class="btn btn-outline btn-sm">Refresh</button>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Loan / Borrower</th>
+                  <th>Overdue Since</th>
+                  <th>Principal + Interest</th>
+                  <th>Penalty Charged</th>
+                  <th>Recovery Stage</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="recoveryLoansBody">
+                <tr><td colspan="6" style="text-align:center;padding:24px;" class="text-muted">Loading overdue accounts...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Recovery Action Audit Trail</div>
+              <div class="card-subtitle">Immutable history of notices, penalties &amp; escalations (Fair Practices Code)</div>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Loan</th>
+                  <th>Stage</th>
+                  <th>Penalty / Ref</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="recoveryActionsBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/recovery.js"></script>
+</body>
+</html>

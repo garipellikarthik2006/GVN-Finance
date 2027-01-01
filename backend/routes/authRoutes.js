@@ -37,6 +37,7 @@ router.post('/register/confirm-otp', authLimiter, authController.confirmRegistra
 router.post('/login/borrower', authLimiter, authController.loginBorrower);
 router.post('/login/lender', authLimiter, authController.loginLender);
 router.post('/login/lender/verify-2fa', authLimiter, authController.verifyLender2FA);
+router.post('/refresh', authLimiter, authController.refreshSessionHandler);
 router.post('/forgot-password', authLimiter, authController.requestPasswordReset);
 router.post('/reset-password', authLimiter, authController.resetPassword);
 

@@ -9,6 +9,7 @@
     "db:init": "node backend/database/init.js",
     "db:seed": "node backend/database/seed.js",
     "setup:admin": "node backend/database/setupAdmin.js",
+    "db:backup": "node backend/scripts/backupDb.js backup",
     "test": "node --test backend/tests/*.test.js"
   },
   "keywords": [
