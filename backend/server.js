@@ -145,7 +145,7 @@ app.get('/api/health', async (req, res) => {
       success: false,
       status: 'degraded',
       database: 'disconnected',
-      error: process.env.NODE_ENV === 'production' ? 'Database connection unavailable.' : err.message,
+      error: process.env.NODE_ENV === 'production' ? 'Database connection unavailable.' : (err.message || err.code || 'Database connection unavailable.'),
     });
   }
 });

@@ -82,9 +82,20 @@ const createApplication = asyncHandler(async (req, res) => {
     // Optionally update borrower personal info from Step 1
     if (req.body.personal_info && typeof req.body.personal_info === 'object') {
       const p = req.body.personal_info;
+      const [existingRaw] = await conn.execute(
+        'SELECT bank_account_number, bank_ifsc, upi_id FROM borrowers WHERE id = ? LIMIT 1',
+        [borrowerId]
+      );
+      const existingBrw = decryptBorrowerRow(existingRaw[0] || {});
       const cleanBank = p.bank_account_number ? sanitizeString(p.bank_account_number, 40).replace(/\s+/g, '') : null;
       const cleanBankHash = cleanBank ? blindIndex(normalizeIdentifierForHash('bank_account', cleanBank), 'bank_account') : null;
+      const cleanIfsc = p.bank_ifsc ? sanitizeString(p.bank_ifsc, 20).toUpperCase() : null;
       const cleanUpi = p.upi_id ? sanitizeString(p.upi_id, 120) : null;
+      const bankChanged =
+        (cleanBank && cleanBank !== String(existingBrw.bank_account_number || '').replace(/\s+/g, '')) ||
+        (cleanIfsc && cleanIfsc !== String(existingBrw.bank_ifsc || '').toUpperCase()) ||
+        (cleanUpi && cleanUpi !== String(existingBrw.upi_id || ''));
+
       await conn.execute(
         `UPDATE borrowers SET
           residential_address = COALESCE(?, residential_address),
@@ -95,7 +106,9 @@ const createApplication = asyncHandler(async (req, res) => {
           bank_account_hash = COALESCE(?, bank_account_hash),
           bank_ifsc = COALESCE(?, bank_ifsc),
           bank_name = COALESCE(?, bank_name),
-          upi_id = COALESCE(?, upi_id)
+          upi_id = COALESCE(?, upi_id),
+          bank_details_changed_at = CASE WHEN ? = 1 THEN NOW() ELSE bank_details_changed_at END,
+          bank_verified = CASE WHEN ? = 1 THEN 0 ELSE bank_verified END
          WHERE id = ?`,
         [
           p.residential_address ? sanitizeString(p.residential_address, 600) : null,
@@ -104,9 +117,11 @@ const createApplication = asyncHandler(async (req, res) => {
           p.bank_account_holder ? sanitizeString(p.bank_account_holder, 140) : null,
           cleanBank ? encryptField(cleanBank) : null,
           cleanBankHash,
-          p.bank_ifsc ? sanitizeString(p.bank_ifsc, 20).toUpperCase() : null,
+          cleanIfsc,
           p.bank_name ? sanitizeString(p.bank_name, 120) : null,
           cleanUpi ? encryptField(cleanUpi) : null,
+          bankChanged ? 1 : 0,
+          bankChanged ? 1 : 0,
           borrowerId,
         ]
       );

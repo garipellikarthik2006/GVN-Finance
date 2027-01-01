@@ -330,10 +330,17 @@ const LV = {
     if (window.lucide) window.lucide.createIcons();
   },
 
-  async downloadAuthenticatedFile(url, filename) {
+  async downloadAuthenticatedFile(url, filename, _retried = false) {
     const res = await fetch(`${this.API_BASE}${url}`, {
       credentials: 'include',
     });
+    if (res.status === 401 && !_retried) {
+      const refreshRes = await fetch(`${this.API_BASE}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (refreshRes.ok) return this.downloadAuthenticatedFile(url, filename, true);
+    }
     if (!res.ok) {
       const errText = await res.text();
       throw new Error(errText || 'Download failed');

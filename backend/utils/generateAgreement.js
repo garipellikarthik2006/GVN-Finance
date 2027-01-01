@@ -74,11 +74,16 @@ function generateLoanAgreementPdf({ loan, schedules = [], collaterals = [], lend
       const termRows = [
         ['Sanctioned Principal', formatINR(loan.principal_amount)],
         ['Interest Rate & Method', `${loan.interest_rate}% (${String(loan.interest_method || '').replace(/_/g, ' ')})`],
+        ['APR (Key Fact Statement)', loan.apr_percent ? `${loan.apr_percent}% p.a.` : 'See interest terms'],
+        ['Processing Fee', formatINR(loan.processing_fee || 0)],
+        ['Late Payment Penalty Rate', `${loan.late_penalty_rate ?? 2.0}% / month on overdue dues`],
+        ...(loan.ltv_ratio ? [['Loan-to-Value (LTV) Ratio', `${loan.ltv_ratio}%`]] : []),
         ['Duration & Frequency', `${loan.duration_months} month(s) • ${String(loan.repayment_frequency || 'monthly').replace(/_/g, ' ')}`],
         ['Start / Maturity Dates', `${fmtDate(loan.start_date)} to ${fmtDate(loan.maturity_date)}`],
         ['Total Expected Interest', formatINR(loan.total_interest_expected)],
         ['Total Contract Payable', formatINR(loan.total_payable)],
         ['Installment Count', `${schedules.length} scheduled payment(s)`],
+        ['eSign / e-Stamp Status', `${loan.esign_status || 'Not Initiated'}${loan.estamp_serial ? ` • ${loan.estamp_serial}` : ''}`],
       ];
 
       termRows.forEach(([label, val]) => {
@@ -107,7 +112,10 @@ function generateLoanAgreementPdf({ loan, schedules = [], collaterals = [], lend
           );
           y += 14;
           doc.font('Helvetica').fontSize(9).fillColor('#475569').text(
-            `Est. Value: ${formatINR(c.estimated_value)} | Appraised: ${c.appraised_value ? formatINR(c.appraised_value) : 'Pending'} | Inspection: ${c.inspection_status}`,
+            `Est. Value: ${formatINR(c.estimated_value)} | Appraised: ${c.appraised_value ? formatINR(c.appraised_value) : 'Pending'} | Inspection: ${c.inspection_status}` +
+            (c.lien_type && c.lien_type !== 'none' ? ` | Lien: ${c.lien_type}` : '') +
+            (c.custody_locker_id ? ` | Locker: ${c.custody_locker_id}` : '') +
+            (c.seal_number ? ` | Seal: ${c.seal_number}` : ''),
             60,
             y,
             { width: 487 }

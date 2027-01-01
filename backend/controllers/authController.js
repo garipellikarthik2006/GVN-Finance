@@ -1412,6 +1412,8 @@ const getCurrentUser = asyncHandler(async (req, res) => {
             emergency_contact_name, emergency_contact_phone, emergency_contact_relation,
             bank_account_holder, bank_account_number, bank_ifsc, bank_name, upi_id,
             face_scan_verified, face_scanned_at,
+            email_verified, aadhaar_verified, mobile_verified, pan_verified, bank_verified,
+            emergency_contact_verified, offline_ekyc_verified, liveness_verified, credit_bureau_score,
             CASE WHEN face_photo_path IS NOT NULL THEN 1 ELSE 0 END AS has_face_photo,
             status, last_login_at, created_at
      FROM borrowers WHERE id = ?`,

@@ -507,7 +507,7 @@ if (require.main === module) {
       process.exit(0);
     })
     .catch((err) => {
-      console.error('Security schema migration failed:', err.message);
+      console.error('Security schema migration failed:', err.message || err.code || String(err));
       process.exit(1);
     });
 }
