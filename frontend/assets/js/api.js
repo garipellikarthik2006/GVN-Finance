@@ -83,7 +83,15 @@ const LV = {
       clearTimeout(timer);
     }
 
-    if (res.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/refresh') && !options._retried) {
+    const skipRefreshRedirect =
+      Boolean(options.skipAuthRedirect) ||
+      endpoint.startsWith('/auth/login') ||
+      endpoint.startsWith('/auth/refresh') ||
+      endpoint.startsWith('/auth/register') ||
+      endpoint.startsWith('/auth/2fa/setup') ||
+      endpoint.startsWith('/auth/2fa/disable');
+
+    if (res.status === 401 && !skipRefreshRedirect && !options._retried) {
       // Attempt silent rotating HttpOnly refresh token exchange once
       try {
         const refreshRes = await fetch(`${this.API_BASE}/auth/refresh`, {

@@ -465,9 +465,10 @@ const verifyAadhaarAndSendOtp = asyncHandler(async (req, res) => {
       } catch { /* ignore */ }
     }
 
-    const dpdpConsent = req.body?.consent_dpdp === 'true' || req.body?.consent_dpdp === true || req.body?.consent_dpdp === '1';
-    const aadhaarConsent = req.body?.consent_aadhaar === 'true' || req.body?.consent_aadhaar === true || req.body?.consent_aadhaar === '1';
-    const termsConsent = req.body?.consent_terms === 'true' || req.body?.consent_terms === true || req.body?.consent_terms === '1';
+    const isChecked = (v) => v === true || v === 'true' || v === '1' || v === 'on' || v === 'yes';
+    const dpdpConsent = isChecked(req.body?.consent_dpdp);
+    const aadhaarConsent = isChecked(req.body?.consent_aadhaar);
+    const termsConsent = isChecked(req.body?.consent_terms);
 
     const profilePayload = {
       full_name: fullName,

@@ -11,6 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
       </div>
       <div class="card-body" style="display:grid;gap:16px;font-size:13px;">
+        <div id="psStatusBadges" class="flex gap-2" style="flex-wrap:wrap;"></div>
         <div class="flex gap-2" style="flex-wrap:wrap;align-items:center;">
           <button type="button" class="btn btn-outline btn-sm" id="psSendMobileOtpBtn">Send Mobile SMS OTP</button>
           <input type="text" id="psMobileOtpInput" class="form-control" style="max-width:130px;" maxlength="6" placeholder="6-digit OTP" />
@@ -52,6 +53,27 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
     </div>
   `;
+
+  const refreshBadges = async () => {
+    const el = document.getElementById('psStatusBadges');
+    if (!el) return;
+    try {
+      const me = await LV.request('/auth/me');
+      const u = me.user || {};
+      const pill = (ok, label) => `<span class="badge ${ok ? 'badge-success' : 'badge-neutral'}">${ok ? '✓' : '○'} ${label}</span>`;
+      el.innerHTML = [
+        pill(u.email_verified, 'Email OTP'),
+        pill(u.aadhaar_verified, 'Aadhaar OCR'),
+        pill(u.mobile_verified, 'Mobile SMS'),
+        pill(u.pan_verified, 'PAN Match'),
+        pill(u.bank_verified, 'Bank Penny-Drop'),
+        pill(u.emergency_contact_verified, 'Reference OTP'),
+        pill(u.offline_ekyc_verified, 'Offline e-KYC XML'),
+        pill(u.liveness_verified, 'Active Liveness'),
+      ].join('');
+    } catch { /* ignore */ }
+  };
+  refreshBadges();
 
   document.getElementById('psSendMobileOtpBtn')?.addEventListener('click', async () => {
     try { LV.toast((await LV.request('/verification/mobile/send-otp', { method: 'POST' })).message, 'info'); }

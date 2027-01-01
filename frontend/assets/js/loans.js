@@ -349,18 +349,40 @@ const LVLoans = {
       if (!ok) return;
     }
 
-    const finalizeActivate = async (paymentProof = {}) => {
-      const res = await LV.request(`/loans/${loanId}/activate`, {
-        method: 'POST',
-        body: JSON.stringify({
-          payment_method: payoutMode === 'online_gateway' ? 'online_gateway' : 'bank_transfer',
-          payout_mode: payoutMode,
-          ...paymentProof,
-        }),
-      });
-      LV.toast(res.message, 'success');
-      this.openLoanDetail(loanId, 'admin');
-      this.loadLoans('admin');
+    const finalizeActivate = async (paymentProof = {}, extraPayload = {}) => {
+      try {
+        const res = await LV.request(`/loans/${loanId}/activate`, {
+          method: 'POST',
+          body: JSON.stringify({
+            payment_method: payoutMode === 'online_gateway' ? 'online_gateway' : 'bank_transfer',
+            payout_mode: payoutMode,
+            ...paymentProof,
+            ...extraPayload,
+          }),
+        });
+        LV.toast(res.message, 'success');
+        this.openLoanDetail(loanId, 'admin');
+        this.loadLoans('admin');
+      } catch (err) {
+        if (err.details?.security_gate && window.Swal) {
+          const promptRes = await window.Swal.fire({
+            title: 'Pre-Disbursement Security Gate',
+            html: `<div style="text-align:left;font-size:13px;line-height:1.5;">${LV.escapeHtml(err.message)}</div>`,
+            input: 'textarea',
+            inputPlaceholder: 'Enter documented override reason (min 10 chars)...',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#DC2626',
+            confirmButtonText: 'Override & Disburse',
+            inputValidator: (v) => (!v || v.trim().length < 10 ? 'Enter at least 10 characters.' : null),
+          });
+          if (promptRes.isConfirmed && promptRes.value) {
+            return finalizeActivate(paymentProof, { ...extraPayload, security_override: true, override_reason: promptRes.value.trim() });
+          }
+          return undefined;
+        }
+        throw err;
+      }
     };
 
     try {

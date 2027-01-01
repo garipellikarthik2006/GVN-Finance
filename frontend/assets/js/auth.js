@@ -19,10 +19,10 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch { /* ignore */ }
   }
 
-  // If already logged in on login/register pages, redirect appropriately (verify cookie session first)
+  // If already logged in on login/register pages, redirect appropriately (verify cookie session silently without reload loop)
   const existingUser = LV.getUser();
   if (existingUser && (location.pathname.endsWith('/login.html') || location.pathname.endsWith('/register.html'))) {
-    LV.request('/auth/me')
+    LV.request('/auth/me', { skipAuthRedirect: true })
       .then((me) => {
         if (me?.user) {
           LV.setSession(null, me.user);

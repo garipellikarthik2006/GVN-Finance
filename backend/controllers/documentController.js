@@ -397,7 +397,8 @@ const rescanDocument = asyncHandler(async (req, res) => {
     throw new AppError('Stored document file not found on server.', 404);
   }
 
-  const [borrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [doc.borrower_id]);
+  const [rawBorrower] = await query('SELECT * FROM borrowers WHERE id = ? LIMIT 1', [doc.borrower_id]);
+  const borrower = rawBorrower ? decryptBorrowerRow(rawBorrower) : null;
   const analysis = await runHeavyJob('analyzeUploadedDocument', {
     filePath: resolved,
     mimeType: doc.mime_type,

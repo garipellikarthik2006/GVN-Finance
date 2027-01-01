@@ -98,9 +98,22 @@ function maskEmail(addr) {
 }
 
 function getEmailConfigStatus() {
+  const httpProvider = getHttpEmailProvider();
   const cfg = getSmtpConfig();
+  if (httpProvider) {
+    return {
+      configured: true,
+      transport: httpProvider.provider,
+      host: httpProvider.provider === 'resend' ? 'api.resend.com (HTTPS 443)' : 'api.brevo.com (HTTPS 443)',
+      port: 443,
+      secure: true,
+      user_masked: maskEmail(httpProvider.senderEmail || httpProvider.from),
+      from: httpProvider.from || `${httpProvider.senderName} <${httpProvider.senderEmail}>`,
+    };
+  }
   return {
     configured: Boolean(cfg.host && cfg.user && cfg.pass),
+    transport: 'smtp',
     host: cfg.host || null,
     port: cfg.port,
     secure: cfg.secure,
@@ -110,9 +123,13 @@ function getEmailConfigStatus() {
 }
 
 async function verifyEmailConnection() {
+  const httpProvider = getHttpEmailProvider();
   const status = getEmailConfigStatus();
+  if (httpProvider) {
+    return { ...status, verified: true };
+  }
   if (!status.configured) {
-    return { ...status, verified: false, error: 'SMTP_HOST, SMTP_USER, or SMTP_PASS is missing in .env.' };
+    return { ...status, verified: false, error: 'Set RESEND_API_KEY / BREVO_API_KEY (recommended on Render) or SMTP_HOST/SMTP_USER/SMTP_PASS in .env.' };
   }
   try {
     const mailer = getTransporter();
@@ -238,6 +255,27 @@ async function sendEmailSafe({ to, subject, text, html = null, title = null, cat
 }
 
 async function sendTestEmail({ to, recipientName = 'Lender' }) {
+  const httpProvider = getHttpEmailProvider();
+  if (httpProvider) {
+    const subject = `GVN Finance — ${httpProvider.provider.toUpperCase()} Live Mail Verification`;
+    const text = `Hello ${recipientName},\n\nYour GVN Finance HTTPS email integration (${httpProvider.provider.toUpperCase()}) is active on port 443.\n\nOTPs, password resets, loan approvals, and payment reminders will be delivered to real inboxes.`;
+    const res = await sendViaHttpApi(httpProvider, {
+      to,
+      subject,
+      text,
+      html: buildEmailHtml({
+        title: 'HTTPS Email Delivery Verified',
+        category: 'System Test',
+        message: text,
+        highlightCode: `Provider: ${httpProvider.provider.toUpperCase()} (HTTPS 443)`,
+      }),
+    });
+    if (!res.delivered) {
+      throw new Error(res.error || `${httpProvider.provider} test email failed.`);
+    }
+    return { delivered: true, messageId: res.messageId || 'http-api', to, host: `api.${httpProvider.provider}.com`, port: 443 };
+  }
+
   const check = await verifyEmailConnection();
   if (!check.verified) {
     throw new Error(check.error || 'SMTP verification failed.');

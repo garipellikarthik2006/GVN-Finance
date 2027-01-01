@@ -331,7 +331,31 @@ const LVApplications = {
             modal.classList.remove('open');
             this.loadAdminApps();
           } catch (err) {
-            if (err.message && err.message.startsWith('Security Gate held immediate disbursement:') && window.Swal) {
+            if (err.details?.requires_payout_2fa && window.Swal) {
+              const otpPrompt = await window.Swal.fire({
+                title: 'High-Value Payout 2FA Required',
+                html: `<div style="text-align:left;font-size:13px;line-height:1.5;">${LV.escapeHtml(err.message)}<div style="margin-top:8px;"><button type="button" id="swalSendPayoutOtpBtn" class="btn btn-outline btn-sm">Send Payout Email OTP</button></div></div>`,
+                input: 'text',
+                inputPlaceholder: 'Enter 6-digit TOTP or Email OTP',
+                icon: 'info',
+                showCancelButton: true,
+                confirmButtonText: 'Authorize & Disburse',
+                didOpen: () => {
+                  document.getElementById('swalSendPayoutOtpBtn')?.addEventListener('click', async () => {
+                    try {
+                      const r = await LV.request('/loans/disbursement/request-otp', { method: 'POST' });
+                      LV.toast(r.message, 'info');
+                    } catch (e2) { LV.toast(e2.message, 'error'); }
+                  });
+                },
+                inputValidator: (v) => (!/^\d{6}$/.test(String(v || '').trim()) ? 'Enter a 6-digit numeric code.' : null),
+              });
+              if (otpPrompt.isConfirmed && otpPrompt.value) {
+                return submitApproval(paymentProof, { ...overridePayload, payout_2fa_code: String(otpPrompt.value).trim() });
+              }
+              return undefined;
+            }
+            if ((err.details?.security_gate || (err.message && err.message.startsWith('Security Gate held immediate disbursement:'))) && window.Swal) {
               const promptRes = await window.Swal.fire({
                 title: 'Pre-Disbursement Security Gate',
                 html: `<div style="text-align:left;font-size:13px;line-height:1.6;">${LV.escapeHtml(err.message)}</div><div style="margin-top:10px;font-size:12px;color:#64748b;">To proceed anyway, enter a documented override reason (min 10 characters). This override is permanently logged in Security Events.</div>`,
